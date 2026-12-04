@@ -121,7 +121,8 @@ def downgrade():
         "savings_schemes",
     )
     for table in tables:
-        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():  # nosec B608
             raise RuntimeError("Savings records exist; reviewed preservation plan required")
     remove_immutable_tables()
     op.drop_index("ix_savings_audit_scheme_id", table_name="savings_audit")

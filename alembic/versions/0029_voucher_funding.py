@@ -90,7 +90,8 @@ def downgrade():
     connection = op.get_bind()
     tables = ("voucher_funding", "voucher_funding_events", "financial_checkout_attempts")
     if any(
-        connection.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()
+        # Table identifiers come only from the fixed migration table list.
+        connection.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()  # nosec B608
         for table in tables
     ):
         raise RuntimeError("Voucher funding records exist; preservation plan required")

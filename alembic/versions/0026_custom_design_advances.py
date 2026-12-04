@@ -88,7 +88,8 @@ def upgrade():
 def downgrade():
     conn = op.get_bind()
     for table in ("custom_design_checkouts",) + HISTORY:
-        if conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one():  # nosec B608
             raise RuntimeError("Custom advance history exists; preservation plan required")
     for table in HISTORY:
         if conn.dialect.name == "postgresql":
