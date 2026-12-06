@@ -70,10 +70,10 @@ Expected responses:
 Monitoring alert sent (webhook=true, sentry=true)
 Monitoring alert sent (webhook=false, sentry=true)
 Monitoring alert sent (webhook=true, sentry=false)
-Monitoring webhook and Sentry are not configured
+Monitoring alert not accepted; monitoring may be disabled or unavailable
 ```
 
-If Sentry is configured correctly, the test message should appear in your Sentry project.
+Check Sentry separately to confirm receipt; SDK acceptance alone does not establish delivery.
 
 ## Health And Readiness
 
@@ -124,3 +124,49 @@ Before each production release:
 - run live API smoke tests
 - confirm database backup exists
 
+
+## Acceptance, diagnostics and privacy
+
+`POST /admin/alerts/test` retains its info-level default and message response shape.
+Use `POST /admin/alerts/test?severity=error&flush=true` for an authenticated,
+explicit error diagnostic with an SDK flush timeout of two seconds. Normal
+requests and payment alerts never flush. The legacy `sentry=true` response means
+SDK acceptance (a nonempty event ID), **not confirmed remote delivery**. Flush
+completion also does not prove delivery. Correlate `sentry_event_id` in
+`monitoring.sentry_capture_result` logs with the event in Sentry.
+
+Important payment alerts forward once per alert call to Sentry, independently of
+the monitoring webhook. Sentry metadata uses closed vocabularies and bounded
+numeric measurements; identifiers, customer contact details, credentials, OTPs,
+raw payloads and free text reasons are excluded. The external webhook retains
+its existing payload and boolean return contract. Repeated operational alerts
+are not globally deduplicated: separate failures must remain visible.
+
+Separate error and transaction hooks remove request bodies, headers, URLs,
+query strings, exception values, locals, breadcrumbs and arbitrary contexts.
+Transactions retain trace/span IDs, parent relationships, start/end timestamps
+(and therefore durations), allowlisted operations and status values. Span data,
+SQL parameters and descriptions are excluded. Transaction names are retained
+only when their source is `route` and they exactly match a registered application
+route template; other names become `<unresolved route>`.
+
+Dynamic sampling context is omitted because the SDK moves it into envelope
+headers after sanitization. `trace_propagation_targets=[]` disables automatic
+outgoing Sentry trace/baggage injection. This intentionally sacrifices downstream
+trace continuity and dynamic sampling metadata. Application code must not
+manually forward incoming baggage or call SDK header-generation APIs for outbound
+requests; propagation targets govern SDK integrations, not manually copied headers.
+
+The installed SDKs (2.66.1 in `.venv`, 2.71.0 in `.venv-neon-test`) own exception deduplication through their default
+`DedupeIntegration`, including reset after a `before_send` rejection. Sanitizers
+never mark exception objects as delivered. The `snchatbot` structured logger is
+excluded because explicit capture already owns these events. Other ERROR logs
+remain enabled with sanitized messages, as do manual and framework exception
+capture. An operational payment message and a subsequent HTTP exception can be
+distinct signals; structured logging does not emit another copy of either.
+
+Trace sampling remains 5% by default, profiling remains disabled by default,
+and default PII collection remains off. `tests/test_sentry_sdk_integration.py`
+uses the installed SDK with an in-memory transport and serializes full envelopes
+without network access. It checks errors, transactions, spans, route validation,
+baggage, outgoing HTTPX headers, logging, deduplication retry and webhook contracts.
