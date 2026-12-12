@@ -115,6 +115,52 @@ def test_billing_revision_refuses_old_schema_and_does_not_stamp_or_migrate():
         assert len(conn.execute.call_args_list) == 4
 
 
+@pytest.mark.parametrize(
+    "expected_revision",
+    [local.REVIEW_PHOTOS_REVISION, local.CUSTOMER_PROFILE_REVISION, local.B2C_GST_REVISION],
+)
+@pytest.mark.parametrize(
+    "missing",
+    [None, *sorted(local.B2C_GST_TABLES), "customer_profiles", "push_devices"],
+)
+def test_b2c_descendant_keeps_schema_checks_read_only(expected_revision, missing):
+    tables = (
+        complete_tables()
+        | local.B2C_GST_TABLES
+        | {
+            "order_cancellations",
+            "order_cancellation_events",
+            "purchase_identities",
+            "purchase_identity_reviews",
+            "purchase_identity_uses",
+            "customer_profiles",
+            "customer_contact_challenges",
+        }
+    )
+    if missing:
+        tables.remove(missing)
+    identity, version, columns = MagicMock(), MagicMock(), MagicMock()
+    identity.fetchone.return_value = (DATABASE, ROLE)
+    version.fetchall.return_value = [(local.B2C_GST_REVISION,)]
+    columns.fetchall.return_value = [("verified_order_id",)]
+    with patch("psycopg.connect") as connect:
+        conn = connect.return_value.__enter__.return_value
+        conn.execute.side_effect = [None, identity, [(name,) for name in tables], version, columns]
+        if missing:
+            with pytest.raises(ValueError, match="Required"):
+                preflight(URL, expected_revision=expected_revision, allow_descendants=True)
+        else:
+            assert (
+                preflight(URL, expected_revision=expected_revision, allow_descendants=True)
+                == "ready"
+            )
+        assert conn.execute.call_args_list[0].args == ("SET TRANSACTION READ ONLY",)
+        assert all(
+            call.args[0].startswith(("SET TRANSACTION READ ONLY", "SELECT"))
+            for call in conn.execute.call_args_list
+        )
+
+
 @pytest.mark.parametrize("flag", ["BILLING_DOCUMENTS_ENABLED", "BILLING_SALES_ENABLED"])
 @pytest.mark.parametrize("value", ["true", "yes", "on", "2", ""])
 def test_billing_launcher_requires_explicit_binary_flags(flag, value):

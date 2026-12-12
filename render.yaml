@@ -4,7 +4,7 @@ services:
     name: snchatbot-staging
     runtime: docker
     plan: free
-    branch: codex/fastapi-commerce-migration
+    branch: codex/render-staging-firebase-20261212
     autoDeployTrigger: "off"
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -26,6 +26,8 @@ services:
       - key: RUN_MIGRATIONS_BEFORE_START
         value: "0"
       - key: FIREBASE_AUTH_ENABLED
+        value: "0"
+      - key: STAGING_FIREBASE_AUTH_ENABLED
         value: "0"
       - key: FIRESTORE_COMMERCE_ENABLED
         value: "0"

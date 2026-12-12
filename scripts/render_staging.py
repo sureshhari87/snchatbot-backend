@@ -22,8 +22,13 @@ from scripts.local_staging import (  # noqa: E402
     payment_test_environment,
     preflight,
     sms_staging_environment,
+    staging_auth_environment,
     validate_url,
     webhook_test_environment,
+)
+
+FIREBASE_CERTS_URL = (
+    "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com"
 )
 
 
@@ -44,6 +49,29 @@ def render_environment(source):
     port = int(env.get("PORT", "10000"))
     if not 1024 <= port <= 65535:
         raise ValueError("Invalid service port")
+    firebase_auth = env.get("STAGING_FIREBASE_AUTH_ENABLED", "0").strip()
+    if firebase_auth not in {"0", "1"}:
+        raise ValueError("STAGING_FIREBASE_AUTH_ENABLED must be 0 or 1")
+    # ID-token verification uses Google's public certificates, not a service account.
+    for name in (
+        "FIREBASE_SERVICE_ACCOUNT_JSON",
+        "FIREBASE_SERVICE_ACCOUNT_PATH",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "FIREBASE_AUTH_EMULATOR_HOST",
+    ):
+        env.pop(name, None)
+    if firebase_auth == "1":
+        auth = staging_auth_environment()
+        if (
+            env.get("FIREBASE_PROJECT_ID", auth["FIREBASE_PROJECT_ID"]).strip()
+            != auth["FIREBASE_PROJECT_ID"]
+        ):
+            raise ValueError("Firebase staging auth requires the reviewed app project")
+        if env.get("FIREBASE_CERTS_URL", FIREBASE_CERTS_URL) != FIREBASE_CERTS_URL:
+            raise ValueError("Firebase staging auth requires Google's public certificates")
+        env.update(auth)
+        env["FIREBASE_REQUIRE_EMAIL_VERIFIED"] = "1"
+        env["FIREBASE_CERTS_URL"] = FIREBASE_CERTS_URL
     key_id, key_secret = env.get("RAZORPAY_KEY_ID", ""), env.get("RAZORPAY_KEY_SECRET", "")
     if key_id or key_secret:
         env.update(payment_test_environment(key_id, key_secret))
@@ -176,7 +204,8 @@ def render_environment(source):
         RUN_MIGRATIONS_ON_STARTUP="0",
         RUN_MIGRATIONS_BEFORE_START="0",
         FIRESTORE_COMMERCE_ENABLED="0",
-        FIREBASE_AUTH_ENABLED="0",
+        STAGING_FIREBASE_AUTH_ENABLED=firebase_auth,
+        FIREBASE_AUTH_ENABLED=firebase_auth,
         ADMIN_BOOTSTRAP_ENABLED="0",
         OMS_ENABLED="0",
         TRUSTED_HOSTS=hostname + ",127.0.0.1,localhost",
