@@ -125,6 +125,22 @@ Before each production release:
 - confirm database backup exists
 
 
+## SDK compatibility and clean builds
+
+`requirements.txt` pins `sentry-sdk[fastapi]==2.66.1`, matching the tested logging,
+error and transaction-envelope contracts. Do not remove the pin during a release.
+SDK 3 changes logging constructor arguments, removes transaction hooks and changes
+privacy controls; it requires a separate migration and privacy acceptance review.
+
+If startup fails with an unexpected `sentry_logs_level` argument after the staging
+database preflight passed, confirm the deployed commit contains this dependency
+pin and rebuild the image. Do not disable monitoring or weaken the scrubbers to
+work around it. No database migration or Sentry secret change is needed.
+
+`tests/test_sentry_dependency_contract.py` checks the deployment pin and installed
+logging behavior. `tests/test_sentry_sdk_integration.py` validates actual serialized
+envelopes with an in-memory transport, without sending customer data or network calls.
+
 ## Acceptance, diagnostics and privacy
 
 `POST /admin/alerts/test` retains its info-level default and message response shape.

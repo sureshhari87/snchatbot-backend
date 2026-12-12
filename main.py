@@ -349,12 +349,18 @@ def scrub_monitoring_value(value: Any) -> Any:
     return value
 
 
-PAYMENT_MONITORING_EVENTS = frozenset({
-    "payments.client_amount_mismatch", "payments.razorpay_order_amount_mismatch",
-    "payments.razorpay_finalization_failed", "payments.razorpay_webhook_missing_payment_id",
-    "payments.razorpay_reconciliation_failed", "payments.razorpay_dispute_event",
-    "payments.razorpay_unmatched_webhook", "payments.firestore_payment_attempt_failed",
-})
+PAYMENT_MONITORING_EVENTS = frozenset(
+    {
+        "payments.client_amount_mismatch",
+        "payments.razorpay_order_amount_mismatch",
+        "payments.razorpay_finalization_failed",
+        "payments.razorpay_webhook_missing_payment_id",
+        "payments.razorpay_reconciliation_failed",
+        "payments.razorpay_dispute_event",
+        "payments.razorpay_unmatched_webhook",
+        "payments.firestore_payment_attempt_failed",
+    }
+)
 
 
 def safe_monitoring_metadata(payload: dict[str, Any]) -> dict[str, Any]:
@@ -368,9 +374,15 @@ def safe_monitoring_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         "source": {"webhook", "reconciliation", "verify"},
         "currency": {"INR"},
         "payment_status": {"captured", "authorized", "failed", "pending", "paid", "verified"},
-        "event": {"payment.captured", "payment.failed", "order.paid",
-                  "payment.dispute.created", "payment.dispute.won", "payment.dispute.lost",
-                  "payment.dispute.closed"},
+        "event": {
+            "payment.captured",
+            "payment.failed",
+            "order.paid",
+            "payment.dispute.created",
+            "payment.dispute.won",
+            "payment.dispute.lost",
+            "payment.dispute.closed",
+        },
     }.items():
         value = payload.get(key)
         if isinstance(value, str) and value in allowed:
@@ -378,17 +390,45 @@ def safe_monitoring_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-SENTRY_SAFE_OPERATIONS = frozenset({
-    "http.server", "http.client", "middleware.starlette", "middleware.starlette.receive",
-    "middleware.starlette.send", "db", "db.sql.query", "db.sql.transaction",
-    "db.redis", "cache.get", "cache.put", "function", "queue.publish", "queue.process",
-})
-SENTRY_SAFE_STATUSES = frozenset({
-    "ok", "unknown_error", "invalid_argument", "deadline_exceeded", "not_found",
-    "already_exists", "permission_denied", "resource_exhausted", "failed_precondition",
-    "aborted", "out_of_range", "unimplemented", "internal_error", "unavailable",
-    "data_loss", "unauthenticated", "cancelled",
-})
+SENTRY_SAFE_OPERATIONS = frozenset(
+    {
+        "http.server",
+        "http.client",
+        "middleware.starlette",
+        "middleware.starlette.receive",
+        "middleware.starlette.send",
+        "db",
+        "db.sql.query",
+        "db.sql.transaction",
+        "db.redis",
+        "cache.get",
+        "cache.put",
+        "function",
+        "queue.publish",
+        "queue.process",
+    }
+)
+SENTRY_SAFE_STATUSES = frozenset(
+    {
+        "ok",
+        "unknown_error",
+        "invalid_argument",
+        "deadline_exceeded",
+        "not_found",
+        "already_exists",
+        "permission_denied",
+        "resource_exhausted",
+        "failed_precondition",
+        "aborted",
+        "out_of_range",
+        "unimplemented",
+        "internal_error",
+        "unavailable",
+        "data_loss",
+        "unauthenticated",
+        "cancelled",
+    }
+)
 
 
 def verified_sentry_route(event: dict[str, Any]) -> str | None:
@@ -432,13 +472,27 @@ def safe_sentry_trace(trace: dict[str, Any]) -> dict[str, Any]:
 
 
 def safe_sentry_common(event: dict[str, Any]) -> dict[str, Any]:
-    safe = {key: event[key] for key in (
-        "event_id", "timestamp", "start_timestamp", "platform", "level", "type",
-        "release", "environment",
-    ) if key in event}
+    safe = {
+        key: event[key]
+        for key in (
+            "event_id",
+            "timestamp",
+            "start_timestamp",
+            "platform",
+            "level",
+            "type",
+            "release",
+            "environment",
+        )
+        if key in event
+    }
     if "request" in event:
         method = event["request"].get("method")
-        safe["request"] = {"method": method} if method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} else {}
+        safe["request"] = (
+            {"method": method}
+            if method in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+            else {}
+        )
     if "transaction" in event:
         route = verified_sentry_route(event)
         safe["transaction"] = route or "<unresolved route>"
@@ -451,28 +505,56 @@ def scrub_sentry_event(event: dict[str, Any], hint: dict[str, Any]) -> dict[str,
     # Let the SDK's DedupeIntegration own exception lifetime and retry semantics.
     safe = safe_sentry_common(event)
     message = event.get("message")
-    if isinstance(message, str) and (message in PAYMENT_MONITORING_EVENTS or message == "monitoring.test_alert"):
+    if isinstance(message, str) and (
+        message in PAYMENT_MONITORING_EVENTS or message == "monitoring.test_alert"
+    ):
         safe["message"] = message
     elif message is not None:
         safe["message"] = "[Filtered]"
-    safe["extra"] = {"snchatbot": safe_monitoring_metadata(event.get("extra", {}).get("snchatbot", {}))}
+    safe["extra"] = {
+        "snchatbot": safe_monitoring_metadata(event.get("extra", {}).get("snchatbot", {}))
+    }
     if "exception" in event:
-        safe["exception"] = {"values": [
-            {"type": value.get("type") if value.get("type") in (
-                "ValueError", "TypeError", "RuntimeError", "KeyError", "LookupError",
-                "AssertionError", "OSError", "TimeoutError", "HTTPException",
-                "Exception", "ExceptionGroup", "IntegrityError", "OperationalError",
-            ) else "ApplicationError", "value": "[Filtered]",
-             "mechanism": {
-                 "type": "generic",
-                 "handled": value.get("mechanism", {}).get("handled") is not False,
-             },
-             "stacktrace": {"frames": [
-                 {key: frame[key] for key in ("module", "function", "lineno", "in_app") if key in frame}
-                 for frame in value.get("stacktrace", {}).get("frames", [])
-             ]}}
-            for value in event["exception"].get("values", [])
-        ]}
+        safe["exception"] = {
+            "values": [
+                {
+                    "type": value.get("type")
+                    if value.get("type")
+                    in (
+                        "ValueError",
+                        "TypeError",
+                        "RuntimeError",
+                        "KeyError",
+                        "LookupError",
+                        "AssertionError",
+                        "OSError",
+                        "TimeoutError",
+                        "HTTPException",
+                        "Exception",
+                        "ExceptionGroup",
+                        "IntegrityError",
+                        "OperationalError",
+                    )
+                    else "ApplicationError",
+                    "value": "[Filtered]",
+                    "mechanism": {
+                        "type": "generic",
+                        "handled": value.get("mechanism", {}).get("handled") is not False,
+                    },
+                    "stacktrace": {
+                        "frames": [
+                            {
+                                key: frame[key]
+                                for key in ("module", "function", "lineno", "in_app")
+                                if key in frame
+                            }
+                            for frame in value.get("stacktrace", {}).get("frames", [])
+                        ]
+                    },
+                }
+                for value in event["exception"].get("values", [])
+            ]
+        }
     if "logentry" in event:
         safe["message"] = "Application error log"
     # Drop breadcrumbs, user identity, URLs and arbitrary tags. Never retain
@@ -511,8 +593,11 @@ def sentry_integrations() -> list[Any]:
     # This logger accompanies explicit captures. Other error loggers still
     # report through the error scrubber; framework/manual captures stay active.
     ignore_logger("snchatbot")
-    return [StarletteIntegration(), FastApiIntegration(),
-            LoggingIntegration(level=None, event_level=logging.ERROR, sentry_logs_level=None)]
+    return [
+        StarletteIntegration(),
+        FastApiIntegration(),
+        LoggingIntegration(level=None, event_level=logging.ERROR, sentry_logs_level=None),
+    ]
 
 
 def configure_error_monitoring() -> None:
@@ -694,7 +779,7 @@ def send_monitoring_alert(
             capture_message_for_monitoring(
                 event, severity=severity, payload=safe_monitoring_metadata(payload or {})
             )
-        except Exception:
+        except Exception:  # nosec B110
             # Telemetry must not affect payment transactions or webhook responses.
             pass
     if not MONITORING_WEBHOOK_URL or is_testing():
@@ -774,8 +859,12 @@ def capture_exception_for_monitoring(
         )
         return False
 
-    log_event("monitoring.sentry_capture_result", sdk_accepted=bool(event_id),
-              sentry_event_id=event_id, remote_delivery_confirmed=False)
+    log_event(
+        "monitoring.sentry_capture_result",
+        sdk_accepted=bool(event_id),
+        sentry_event_id=event_id,
+        remote_delivery_confirmed=False,
+    )
     return bool(event_id)
 
 
@@ -809,8 +898,14 @@ def capture_message_for_monitoring(
         )
         return False
 
-    log_event("monitoring.sentry_capture_result", monitored_event=event, severity=severity,
-              sdk_accepted=bool(event_id), sentry_event_id=event_id, remote_delivery_confirmed=False)
+    log_event(
+        "monitoring.sentry_capture_result",
+        monitored_event=event,
+        severity=severity,
+        sdk_accepted=bool(event_id),
+        sentry_event_id=event_id,
+        remote_delivery_confirmed=False,
+    )
     return bool(event_id)
 
 
@@ -820,6 +915,7 @@ def flush_monitoring_diagnostic() -> bool:
         return False
     try:
         import sentry_sdk
+
         sentry_sdk.flush(timeout=2.0)
         return True
     except Exception:
@@ -8629,8 +8725,11 @@ def admin_test_alert(
         payload=payload,
     )
     if flush:
-        log_event("monitoring.sentry_diagnostic_flush", completed=flush_monitoring_diagnostic(),
-                  remote_delivery_confirmed=False)
+        log_event(
+            "monitoring.sentry_diagnostic_flush",
+            completed=flush_monitoring_diagnostic(),
+            remote_delivery_confirmed=False,
+        )
     if webhook_sent or sentry_sent:
         log_admin_action(request, admin_user, "test_alert", "monitoring")
         return MessageResponse(
@@ -8639,7 +8738,9 @@ def admin_test_alert(
                 f"(webhook={str(webhook_sent).lower()}, sentry={str(sentry_sent).lower()})"
             )
         )
-    return MessageResponse(message="Monitoring alert not accepted; monitoring may be disabled or unavailable")
+    return MessageResponse(
+        message="Monitoring alert not accepted; monitoring may be disabled or unavailable"
+    )
 
 
 @app.get("/admin/analytics/chat")

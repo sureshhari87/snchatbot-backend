@@ -1,11 +1,10 @@
-import json
 import importlib
+import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
 import sentry_sdk
-
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
@@ -23,17 +22,22 @@ def mocked_sdk(monkeypatch):
         monkeypatch.setattr(sentry_sdk, name, unexpected_sdk_call)
     for name in ("new_scope", "push_scope"):
         monkeypatch.setattr(
-            sentry_sdk, name,
+            sentry_sdk,
+            name,
             lambda: nullcontext(Mock(spec=["set_tag", "set_extra"])),
         )
 
     # Configuration constructs LoggingIntegration and calls ignore_logger;
     # restore those module/class settings as well as the patched SDK functions.
     logging_integration = importlib.import_module("sentry_sdk.integrations.logging")
-    monkeypatch.setattr(logging_integration, "_IGNORED_LOGGERS", set(logging_integration._IGNORED_LOGGERS))
+    monkeypatch.setattr(
+        logging_integration, "_IGNORED_LOGGERS", set(logging_integration._IGNORED_LOGGERS)
+    )
     integration_class = logging_integration.LoggingIntegration
     if hasattr(integration_class, "capture_sentry_logs"):
-        monkeypatch.setattr(integration_class, "capture_sentry_logs", integration_class.capture_sentry_logs)
+        monkeypatch.setattr(
+            integration_class, "capture_sentry_logs", integration_class.capture_sentry_logs
+        )
     return sentry_sdk
 
 
@@ -130,7 +134,8 @@ def test_monitoring_helpers_log_monitored_event_without_type_error(monkeypatch, 
     captured_messages = []
 
     monkeypatch.setattr(
-        mocked_sdk, "capture_message",
+        mocked_sdk,
+        "capture_message",
         lambda event, level=None: captured_messages.append((event, level)) or "a" * 32,
     )
     monkeypatch.setattr(main, "is_testing", lambda: False)
@@ -259,20 +264,26 @@ def test_metrics_track_admin_actions(client, admin_headers):
     assert metrics_response.status_code == 200
     assert metrics_response.json()["counters"]["admin_actions"] == 1
 
+
 @pytest.mark.parametrize("kind", ["message", "exception"])
 @pytest.mark.parametrize("outcome", ["a" * 32, None, "", "raise"])
 def test_capture_reports_sdk_acceptance_only(monkeypatch, mocked_sdk, kind, outcome):
     logs = []
+
     def capture(*args, **kwargs):
         if outcome == "raise":
             raise RuntimeError("secret customer data")
         return outcome
+
     monkeypatch.setattr(mocked_sdk, "capture_message", capture)
     monkeypatch.setattr(mocked_sdk, "capture_exception", capture)
     monkeypatch.setattr(main, "sentry_is_configured", lambda: True)
     monkeypatch.setattr(main, "log_event", lambda *args, **kwargs: logs.append(kwargs))
-    result = (main.capture_message_for_monitoring("monitoring.test_alert") if kind == "message"
-              else main.capture_exception_for_monitoring(RuntimeError("secret customer data")))
+    result = (
+        main.capture_message_for_monitoring("monitoring.test_alert")
+        if kind == "message"
+        else main.capture_exception_for_monitoring(RuntimeError("secret customer data"))
+    )
     assert result is (outcome == "a" * 32)
     assert "secret customer data" not in json.dumps(logs)
     if outcome != "raise":
@@ -284,18 +295,34 @@ def test_capture_reports_sdk_acceptance_only(monkeypatch, mocked_sdk, kind, outc
 def test_payment_alerts_forward_without_webhook(monkeypatch, event):
     calls = []
     monkeypatch.setattr(main, "MONITORING_WEBHOOK_URL", None)
-    monkeypatch.setattr(main, "capture_message_for_monitoring", lambda *a, **kw: calls.append((a, kw)))
-    assert main.send_monitoring_alert(event, payload={
-        "source": "webhook", "payment_amount": 100, "reason": "private error",
-        "email": "private@example.com", "otp": "123456", "payment_id": "private",
-        "raw_payload": {"secret": "private"}, "currency": "INR private",
-    }) is False  # Return value still describes the webhook, for compatibility.
-    assert calls == [((event,), {"severity": "error", "payload": {"source": "webhook", "payment_amount": 100}})]
+    monkeypatch.setattr(
+        main, "capture_message_for_monitoring", lambda *a, **kw: calls.append((a, kw))
+    )
+    assert (
+        main.send_monitoring_alert(
+            event,
+            payload={
+                "source": "webhook",
+                "payment_amount": 100,
+                "reason": "private error",
+                "email": "private@example.com",
+                "otp": "123456",
+                "payment_id": "private",
+                "raw_payload": {"secret": "private"},
+                "currency": "INR private",
+            },
+        )
+        is False
+    )  # Return value still describes the webhook, for compatibility.
+    assert calls == [
+        ((event,), {"severity": "error", "payload": {"source": "webhook", "payment_amount": 100}})
+    ]
 
 
 def test_payment_capture_failure_does_not_escape(monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("private")
+
     monkeypatch.setattr(main, "capture_message_for_monitoring", fail)
     monkeypatch.setattr(main, "MONITORING_WEBHOOK_URL", None)
     assert main.send_monitoring_alert("payments.razorpay_finalization_failed") is False
@@ -304,21 +331,27 @@ def test_payment_capture_failure_does_not_escape(monkeypatch):
 @pytest.mark.parametrize("fails", [False, True])
 def test_diagnostic_flush_is_bounded_and_failure_safe(monkeypatch, mocked_sdk, fails):
     calls = []
+
     def flush(**kwargs):
         calls.append(kwargs)
         if fails:
             raise RuntimeError("private")
+
     monkeypatch.setattr(main, "sentry_is_configured", lambda: True)
     monkeypatch.setattr(mocked_sdk, "flush", flush)
     assert main.flush_monitoring_diagnostic() is (not fails)
     assert calls == [{"timeout": 2.0}]
 
 
-@pytest.mark.parametrize("query,severity,flush_count", [("", "info", 0), ("?severity=error&flush=true", "error", 1)])
+@pytest.mark.parametrize(
+    "query,severity,flush_count", [("", "info", 0), ("?severity=error&flush=true", "error", 1)]
+)
 def test_admin_diagnostic_options(client, admin_headers, monkeypatch, query, severity, flush_count):
     messages, flushes = [], []
     monkeypatch.setattr(main, "send_monitoring_alert", lambda *a, **kw: False)
-    monkeypatch.setattr(main, "capture_message_for_monitoring", lambda *a, **kw: messages.append(kw) or True)
+    monkeypatch.setattr(
+        main, "capture_message_for_monitoring", lambda *a, **kw: messages.append(kw) or True
+    )
     monkeypatch.setattr(main, "flush_monitoring_diagnostic", lambda: flushes.append(True) or True)
     response = client.post("/admin/alerts/test" + query, headers=admin_headers)
     assert response.status_code == 200
@@ -334,21 +367,52 @@ def test_diagnostic_requires_authentication(client):
 def test_sentry_privacy_on_all_envelopes(event_type):
     secret = "private@example.com OTP=123456"
     event = {
-        "type": event_type, "request": {"method": "POST", "url": secret, "data": secret,
-        "headers": {"X-Custom": secret}, "query_string": secret, "cookies": secret},
-        "exception": {"values": [{"type": "ValueError", "value": secret,
-            "stacktrace": {"frames": [{"function": "checkout", "lineno": 12, "vars": {"x": secret}, "filename": secret}]}}]},
-        "transaction": secret, "spans": [{"description": secret}],
-        "breadcrumbs": [{"message": secret}], "user": {"email": secret},
-        "extra": {"snchatbot": {"reason": secret}}, "tags": {"url": secret},
-        "logentry": {"message": secret}, "contexts": {"custom": secret},
+        "type": event_type,
+        "request": {
+            "method": "POST",
+            "url": secret,
+            "data": secret,
+            "headers": {"X-Custom": secret},
+            "query_string": secret,
+            "cookies": secret,
+        },
+        "exception": {
+            "values": [
+                {
+                    "type": "ValueError",
+                    "value": secret,
+                    "stacktrace": {
+                        "frames": [
+                            {
+                                "function": "checkout",
+                                "lineno": 12,
+                                "vars": {"x": secret},
+                                "filename": secret,
+                            }
+                        ]
+                    },
+                }
+            ]
+        },
+        "transaction": secret,
+        "spans": [{"description": secret}],
+        "breadcrumbs": [{"message": secret}],
+        "user": {"email": secret},
+        "extra": {"snchatbot": {"reason": secret}},
+        "tags": {"url": secret},
+        "logentry": {"message": secret},
+        "contexts": {"custom": secret},
     }
-    sanitizer = main.scrub_sentry_transaction if event_type == "transaction" else main.scrub_sentry_event
+    sanitizer = (
+        main.scrub_sentry_transaction if event_type == "transaction" else main.scrub_sentry_event
+    )
     safe = sanitizer(event, {})
     assert secret not in json.dumps(safe)
     assert safe["request"] == {"method": "POST"}
     if event_type == "error":
-        assert safe["exception"]["values"][0]["stacktrace"]["frames"] == [{"function": "checkout", "lineno": 12}]
+        assert safe["exception"]["values"][0]["stacktrace"]["frames"] == [
+            {"function": "checkout", "lineno": 12}
+        ]
     else:
         assert "exception" not in safe
 
@@ -359,4 +423,7 @@ def test_sentry_sanitizer_does_not_mark_exception_before_sdk_acceptance():
     assert main.scrub_sentry_event({}, hint) is not None
     assert main.scrub_sentry_event({}, hint) is not None
     assert not hasattr(exc, "_snchatbot_sentry_reported")
-    assert main.scrub_sentry_event({}, {"exc_info": (ValueError, ValueError("private"), None)}) is not None
+    assert (
+        main.scrub_sentry_event({}, {"exc_info": (ValueError, ValueError("private"), None)})
+        is not None
+    )

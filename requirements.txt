@@ -12,7 +12,8 @@ python-multipart
 pwdlib[argon2]
 slowapi
 httpx
-sentry-sdk[fastapi]>=2.0.0
+# SDK 3 changes privacy and tracing APIs; upgrade only after envelope acceptance tests.
+sentry-sdk[fastapi]==2.66.1
 pytest
 pytest-cov
 email-validator>=2.0.0

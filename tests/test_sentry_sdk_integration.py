@@ -17,7 +17,6 @@ from sentry_sdk.transport import Transport
 
 import main
 
-
 SECRET = "private-customer@example.test OTP=938471"
 
 
@@ -31,8 +30,12 @@ class MemoryTransport(Transport):
         self.envelopes.append(Envelope.deserialize(envelope.serialize()))
 
     def events(self, category):
-        return [json.loads(item.get_bytes()) for envelope in self.envelopes
-                for item in envelope.items if item.headers.get("type") == category]
+        return [
+            json.loads(item.get_bytes())
+            for envelope in self.envelopes
+            for item in envelope.items
+            if item.headers.get("type") == category
+        ]
 
     def wire_bytes(self):
         return b"\n".join(envelope.serialize() for envelope in self.envelopes)
@@ -58,7 +61,11 @@ def isolated_network(monkeypatch):
         # operation's ephemeral listener. Never unpatch methods, even briefly:
         # other threads and arbitrary localhost connections remain blocked.
         family = socket.AF_INET if family is None else family
-        if family not in (socket.AF_INET, socket.AF_INET6) or type != socket.SOCK_STREAM or proto != 0:
+        if (
+            family not in (socket.AF_INET, socket.AF_INET6)
+            or type != socket.SOCK_STREAM
+            or proto != 0
+        ):
             raise ValueError("Only internal TCP socketpairs are permitted")
         host = "127.0.0.1" if family == socket.AF_INET else "::1"
         with socket.socket(family, type, proto) as listener:
@@ -86,8 +93,14 @@ def isolated_network(monkeypatch):
                 raise
 
     monkeypatch.setattr(socket, "socketpair", internal_socketpair)
-    for name in ("create_connection", "getaddrinfo", "gethostbyname", "gethostbyname_ex",
-                 "gethostbyaddr", "getnameinfo"):
+    for name in (
+        "create_connection",
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getnameinfo",
+    ):
         monkeypatch.setattr(socket, name, deny_network)
     for name in ("connect", "connect_ex", "bind", "listen", "sendto", "sendmsg"):
         if hasattr(socket.socket, name):
@@ -100,11 +113,15 @@ def sdk_capture(monkeypatch, isolated_network):
     clients = []
 
     with sentry_sdk.isolation_scope(), sentry_sdk.new_scope() as scope:
+
         def initialize_scoped_client(**options):
             options["integrations"].append(HttpxIntegration())
             client = Client(
-                **options, transport=transport, auto_enabling_integrations=False,
-                auto_session_tracking=False, enable_backpressure_handling=False,
+                **options,
+                transport=transport,
+                auto_enabling_integrations=False,
+                auto_session_tracking=False,
+                enable_backpressure_handling=False,
             )
             scope.set_client(client)
             clients.append(client)
@@ -146,14 +163,17 @@ def test_direct_network_connections_remain_blocked(isolated_network, address, me
             getattr(connection, method)(address)
 
 
-@pytest.mark.parametrize("operation", [
-    lambda: socket.create_connection(("example.invalid", 443)),
-    lambda: socket.getaddrinfo("example.invalid", 443),
-    lambda: socket.gethostbyname("example.invalid"),
-    lambda: socket.gethostbyname_ex("example.invalid"),
-    lambda: socket.gethostbyaddr("192.0.2.1"),
-    lambda: socket.getnameinfo(("192.0.2.1", 443), 0),
-])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda: socket.create_connection(("example.invalid", 443)),
+        lambda: socket.getaddrinfo("example.invalid", 443),
+        lambda: socket.gethostbyname("example.invalid"),
+        lambda: socket.gethostbyname_ex("example.invalid"),
+        lambda: socket.gethostbyaddr("192.0.2.1"),
+        lambda: socket.getnameinfo(("192.0.2.1", 443), 0),
+    ],
+)
 def test_connection_helpers_and_dns_remain_blocked(isolated_network, operation):
     with pytest.raises(pytest.fail.Exception, match="network access blocked"):
         operation()
@@ -193,7 +213,10 @@ def test_actual_error_envelope_preserves_grouping_and_acceptance(sdk_capture):
     error = event["exception"]["values"][-1]
     assert error["type"] == "ValueError"
     assert error["value"] == "[Filtered]"
-    assert error["stacktrace"]["frames"][-1]["function"] == "test_actual_error_envelope_preserves_grouping_and_acceptance"
+    assert (
+        error["stacktrace"]["frames"][-1]["function"]
+        == "test_actual_error_envelope_preserves_grouping_and_acceptance"
+    )
     assert SECRET.encode() not in transport.wire_bytes()
 
 
@@ -210,16 +233,28 @@ def test_sdk_dedupe_allows_retry_after_before_send_drop(sdk_capture):
 
 def test_actual_error_envelope_removes_request_and_dynamic_metadata(sdk_capture):
     transport, _ = sdk_capture
-    event_id = sentry_sdk.capture_event({
-        "message": SECRET,
-        "request": {"method": "POST", "url": "https://shop.invalid/" + SECRET,
-                    "headers": {"Authorization": SECRET}, "data": SECRET,
-                    "query_string": SECRET, "cookies": SECRET},
-        "transaction": "/orders/" + SECRET,
-        "transaction_info": {"source": "route"},
-        "contexts": {"trace": {"trace_id": "c" * 32, "span_id": "d" * 16,
-                               "dynamic_sampling_context": {"transaction": SECRET}}},
-    })
+    event_id = sentry_sdk.capture_event(
+        {
+            "message": SECRET,
+            "request": {
+                "method": "POST",
+                "url": "https://shop.invalid/" + SECRET,
+                "headers": {"Authorization": SECRET},
+                "data": SECRET,
+                "query_string": SECRET,
+                "cookies": SECRET,
+            },
+            "transaction": "/orders/" + SECRET,
+            "transaction_info": {"source": "route"},
+            "contexts": {
+                "trace": {
+                    "trace_id": "c" * 32,
+                    "span_id": "d" * 16,
+                    "dynamic_sampling_context": {"transaction": SECRET},
+                }
+            },
+        }
+    )
     assert event_id
     event = transport.events("event")[0]
     assert event["event_id"] == event_id
@@ -235,19 +270,29 @@ def seconds(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-@pytest.mark.parametrize("name,source,expected", [
-    ("/orders/{order_reference}", "route", "/orders/{order_reference}"),
-    ("/orders/private-customer@example.test", "route", "<unresolved route>"),
-    ("/orders/{order_reference}", "url", "<unresolved route>"),
-])
-def test_actual_transaction_envelope_retains_timing_and_safe_routes(sdk_capture, name, source, expected):
+@pytest.mark.parametrize(
+    "name,source,expected",
+    [
+        ("/orders/{order_reference}", "route", "/orders/{order_reference}"),
+        ("/orders/private-customer@example.test", "route", "<unresolved route>"),
+        ("/orders/{order_reference}", "url", "<unresolved route>"),
+    ],
+)
+def test_actual_transaction_envelope_retains_timing_and_safe_routes(
+    sdk_capture, name, source, expected
+):
     transport, _ = sdk_capture
     # Explicit sampling here exercises serialization without changing the app's
     # 5% default. Untrusted incoming baggage must not reach envelope headers.
-    transaction = sentry_sdk.continue_trace({
-        "sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1",
-        "baggage": "sentry-transaction=private-customer%40example.test,sentry-user_id=938471",
-    }, op="http.server", name=name, source=source)
+    transaction = sentry_sdk.continue_trace(
+        {
+            "sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1",
+            "baggage": "sentry-transaction=private-customer%40example.test,sentry-user_id=938471",
+        },
+        op="http.server",
+        name=name,
+        source=source,
+    )
     transaction.sampled = True
     with sentry_sdk.start_transaction(transaction) as tx:
         tx.set_tag("customer", SECRET)
@@ -294,10 +339,14 @@ def test_outgoing_httpx_does_not_propagate_sensitive_baggage(sdk_capture):
         observed.append(dict(request.headers))
         return httpx.Response(200, json={"ok": True})
 
-    transaction = sentry_sdk.continue_trace({
-        "sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1",
-        "baggage": "sentry-transaction=private-customer%40example.test,thirdparty=938471",
-    }, name=SECRET, op="http.server")
+    transaction = sentry_sdk.continue_trace(
+        {
+            "sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1",
+            "baggage": "sentry-transaction=private-customer%40example.test,thirdparty=938471",
+        },
+        name=SECRET,
+        op="http.server",
+    )
     transaction.sampled = True
     with sentry_sdk.start_transaction(transaction):
         with httpx.Client(transport=httpx.MockTransport(respond)) as http:
@@ -327,10 +376,18 @@ def test_payment_forwarding_preserves_webhook_contract_once(sdk_capture, monkeyp
     webhook_calls = []
     monkeypatch.setattr(main, "is_testing", lambda: False)
     monkeypatch.setattr(main, "MONITORING_WEBHOOK_URL", "https://monitoring.invalid/hook")
-    monkeypatch.setattr(main, "json_http_request", lambda *a, **kw: webhook_calls.append((a, kw)) or (200, {}))
-    payload = {"order_reference": "order_synthetic", "reason": SECRET,
-               "source": "webhook", "payment_amount": 100}
-    assert main.send_monitoring_alert("payments.razorpay_finalization_failed", payload=payload) is True
+    monkeypatch.setattr(
+        main, "json_http_request", lambda *a, **kw: webhook_calls.append((a, kw)) or (200, {})
+    )
+    payload = {
+        "order_reference": "order_synthetic",
+        "reason": SECRET,
+        "source": "webhook",
+        "payment_amount": 100,
+    }
+    assert (
+        main.send_monitoring_alert("payments.razorpay_finalization_failed", payload=payload) is True
+    )
     assert len(webhook_calls) == 1
     assert webhook_calls[0][0][2]["payload"] == payload
     events = transport.events("event")
