@@ -430,3 +430,33 @@ def test_payment_response_preserves_referrer_award_meaning_and_is_idempotent(db)
     assert db.get(RewardAccount, 2).balance_points == 100
     assert post(db, row, order, payment)["referral_rewards_awarded"] == 100
     assert db.query(ReferralCredit).count() == 2
+
+@pytest.mark.parametrize("points", [0, 100])
+def test_referral_decimal_is_json_serializable(db, monkeypatch, points):
+    import json
+    from decimal import Decimal
+    from sqlalchemy.orm import Query
+    from financial_checkout import post
+
+    application(db)
+    row, order, payment = ready(db)
+
+    original_scalar = Query.scalar
+
+    def decimal_scalar(query):
+        sql = str(query.statement).lower()
+
+        if "sum(referral_credits.points_delta)" in sql:
+            return Decimal(points)
+
+        return original_scalar(query)
+
+    monkeypatch.setattr(Query, "scalar", decimal_scalar)
+
+    result = post(db, row, order, payment)
+
+    assert type(result["referral_rewards_awarded"]) is int
+    assert result["referral_rewards_awarded"] == points
+
+    serialized = json.dumps(result)
+    assert json.loads(serialized)["referral_rewards_awarded"] == points
