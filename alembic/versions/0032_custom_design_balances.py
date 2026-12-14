@@ -185,7 +185,8 @@ def downgrade():
         "custom_design_balance_checkouts",
         "custom_design_balance_entries",
     ]:
-        if op.get_bind().execute(sa.text("SELECT COUNT(*) FROM " + table)).scalar():
+        # Table identifiers come only from the fixed migration table list.
+        if op.get_bind().execute(sa.text("SELECT COUNT(*) FROM " + table)).scalar():  # nosec B608
             raise RuntimeError(
                 "Custom balance tables contain data; rollback must preserve payment history"
             )

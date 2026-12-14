@@ -37,7 +37,8 @@ def upgrade():
 
 def downgrade():
     for table in ("push_attempts", "push_events"):
-        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():  # nosec B608
             raise RuntimeError("Push records exist; reviewed preservation plan required")
     op.drop_index("ix_push_attempts_due_at", table_name="push_attempts")
     op.drop_table("push_attempts")

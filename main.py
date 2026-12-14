@@ -43,6 +43,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import delivery_admin_api
 import delivery_draft_api
+from browser_origin_guard import BROWSER_CORS_METHODS, BrowserOriginGuard
 
 try:
     import firebase_admin
@@ -69,6 +70,9 @@ from admin_directory import install as install_admin_directory
 from catalogue_admin import install as install_catalogue_admin
 from catalogue_bulk_api import install as install_catalogue_bulk
 from catalogue_bulk_api import request_body_limit
+from catalogue_drafts import PREFIX as DRAFT_PREFIX
+from catalogue_drafts import install as install_catalogue_drafts
+from catalogue_drafts import require_unreserved
 from catalogue_extras import install as install_catalogue_extras
 from catalogue_visibility import is_public_product, public_product_condition
 from commerce import install as install_commerce_routes
@@ -981,9 +985,16 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=CORS_ALLOW_CREDENTIALS,
-    allow_methods=["*"],
+    allow_methods=BROWSER_CORS_METHODS if APP_ENV in {"production", "staging"} else ["*"],
     allow_headers=["*"],
 )
+
+if APP_ENV in {"production", "staging"}:
+    app.add_middleware(
+        BrowserOriginGuard,
+        allow_origins=CORS_ORIGINS,
+        allow_insecure_loopback=APP_ENV == "staging",
+    )
 
 
 class RequestBodyTooLarge(Exception):
@@ -2822,6 +2833,7 @@ def public_config_values(db: Session) -> dict[str, str]:
     entries = (
         db.query(AppConfigEntry)
         .filter(AppConfigEntry.is_public == True)
+        .filter(~func.lower(AppConfigEntry.key).startswith(DRAFT_PREFIX))
         .order_by(AppConfigEntry.key.asc())
         .all()
     )
@@ -5460,6 +5472,14 @@ def find_order_by_razorpay_ids(
 
 
 def razorpay_payment_status(event_name: str, payment: dict[str, Any]) -> str | None:
+    if event_name.startswith("refund."):
+        return {
+            "refund.processed": "refunded",
+            "refund.failed": "refund_failed",
+            "refund.created": "refund_pending",
+        }.get(event_name)
+    if event_name.startswith("payment.dispute."):
+        return None
     payment_state = str(payment.get("status") or "").lower()
     if event_name == "payment.captured" or payment_state == "captured":
         return "verified"
@@ -5467,12 +5487,6 @@ def razorpay_payment_status(event_name: str, payment: dict[str, Any]) -> str | N
         return "authorized"
     if event_name == "payment.failed" or payment_state == "failed":
         return "failed"
-    if event_name == "refund.processed":
-        return "refunded"
-    if event_name == "refund.failed":
-        return "refund_failed"
-    if event_name == "refund.created":
-        return "refund_pending"
     return None
 
 
@@ -8585,7 +8599,12 @@ def admin_list_config(
     admin_user: User = Depends(require_permission("config:manage")),
     db: Session = Depends(get_db),
 ):
-    return db.query(AppConfigEntry).order_by(AppConfigEntry.key.asc()).all()
+    return (
+        db.query(AppConfigEntry)
+        .filter(~func.lower(AppConfigEntry.key).startswith(DRAFT_PREFIX))
+        .order_by(AppConfigEntry.key.asc())
+        .all()
+    )
 
 
 @app.post("/admin/config", response_model=AppConfigOut)
@@ -8595,6 +8614,7 @@ def admin_create_config_entry(
     admin_user: User = Depends(require_permission("config:manage")),
     db: Session = Depends(get_db),
 ):
+    require_unreserved(entry_in.key)
     ensure_unique_key(db, AppConfigEntry, entry_in.key)
     entry = AppConfigEntry(**entry_in.model_dump())
     db.add(entry)
@@ -8613,7 +8633,9 @@ def admin_update_config_entry(
     db: Session = Depends(get_db),
 ):
     entry = get_config_entry_or_404(db, entry_id)
+    require_unreserved(entry.key)
     updates = entry_in.model_dump(exclude_unset=True)
+    require_unreserved(updates.get("key", entry.key))
     apply_model_updates(entry, updates)
     entry.updated_at = utc_now()
     db.commit()
@@ -8630,6 +8652,7 @@ def admin_delete_config_entry(
     db: Session = Depends(get_db),
 ):
     entry = get_config_entry_or_404(db, entry_id)
+    require_unreserved(entry.key)
     db.delete(entry)
     db.commit()
     log_admin_action(request, admin_user, "delete", "config", entry_id)
@@ -10494,6 +10517,7 @@ def hash_opaque_token(token: str) -> str:
 
 install_commerce_routes(app, get_db, get_current_user)
 install_catalogue_admin(app, get_db, require_permission)
+install_catalogue_drafts(app, get_db, require_permission, log_admin_action)
 install_catalogue_bulk(app, get_db, require_permission)
 install_admin_directory(app, get_db, require_permission, serialize_order_snapshot)
 inbox_broadcast_api.install(app, get_db, require_permission, log_admin_action)

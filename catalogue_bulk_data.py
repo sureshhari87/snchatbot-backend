@@ -70,7 +70,7 @@ REQUIRED = {
 CATEGORIES = {
     "Gold": ("gold", {"18K", "22K"}),
     "Diamond": ("gold", {"18K", "22K"}),
-    "Silver": ("silver", {"800", "925"}),
+    "Silver": ("silver", {"800", "925", "999"}),
     "Platinum": ("platinum", {"PT950"}),
 }
 AUDIENCES = {"Women", "Men", "Kids", "Unisex"}

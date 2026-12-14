@@ -117,7 +117,8 @@ def upgrade():
 
 def downgrade():
     if any(
-        op.get_bind().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()
+        # Table identifiers come only from the fixed migration table list.
+        op.get_bind().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()  # nosec B608
         for table in TABLES
     ):
         raise RuntimeError("Referral history exists; reviewed preservation plan required")

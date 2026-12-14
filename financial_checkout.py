@@ -454,7 +454,7 @@ def post(db, row, order, payment):
 
         from referral_models import ReferralCredit
 
-        referral_points = (
+        referral_points = int(
             db.query(func.coalesce(func.sum(ReferralCredit.points_delta), 0))
             .filter_by(order_id=row.order_id, role="referrer")
             .scalar()

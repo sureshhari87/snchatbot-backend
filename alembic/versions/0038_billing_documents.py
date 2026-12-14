@@ -73,7 +73,8 @@ def upgrade():
 
 def downgrade():
     for table in TABLES + ("billing_series",):
-        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():  # nosec B608
             raise RuntimeError("Billing history exists; reviewed preservation plan required")
     for table in reversed(TABLES):
         op.drop_table(table)
