@@ -431,11 +431,14 @@ def test_payment_response_preserves_referrer_award_meaning_and_is_idempotent(db)
     assert post(db, row, order, payment)["referral_rewards_awarded"] == 100
     assert db.query(ReferralCredit).count() == 2
 
+
 @pytest.mark.parametrize("points", [0, 100])
 def test_referral_decimal_is_json_serializable(db, monkeypatch, points):
     import json
     from decimal import Decimal
+
     from sqlalchemy.orm import Query
+
     from financial_checkout import post
 
     application(db)
