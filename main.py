@@ -291,6 +291,7 @@ from schemas import (
     VerifyEmailRequest,
 )
 from sona_ai.main import app as sona_ai_app
+from webhook_timing import WebhookTimingMiddleware
 
 
 def configure_json_logger() -> logging.Logger:
@@ -1121,6 +1122,9 @@ async def request_id_middleware(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     add_security_headers(response, request)
     return response
+
+
+app.add_middleware(WebhookTimingMiddleware, emit=log_event)
 
 
 @app.exception_handler(HTTPException)
