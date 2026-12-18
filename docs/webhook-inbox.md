@@ -63,6 +63,12 @@ Downgrade refuses to discard any stored receipt. When the inbox is disabled,
 readiness does not require these new tables and the existing synchronous webhook
 path is retained.
 
+Before changing staging from `0042` to `0043`, deploy the staging-launcher
+compatibility fix in `scripts/local_staging.py`. It explicitly recognizes `0043`,
+checks all three inbox tables, and preserves every `0042` predecessor schema and
+database identity check. The original `f1cef0b` deployment did not contain this
+restart compatibility update. Do not migrate while that older launcher is live.
+
 The worker needs persistent PostgreSQL, matching environment/key mode and the same
 payment credentials/configuration as the web service. Non-production live keys are
 rejected. Scope changes or credential-mode changes require a drain/review plan;

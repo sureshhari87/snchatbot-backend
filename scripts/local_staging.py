@@ -34,6 +34,8 @@ ORDER_CANCELLATIONS_REVISION = "0039_order_cancellations"
 PURCHASE_IDENTITY_REVISION = "0040_purchase_identity"
 CUSTOMER_PROFILE_REVISION = "0041_customer_profiles"
 B2C_GST_REVISION = "0042_b2c_gst"
+WEBHOOK_INBOX_REVISION = "0043_webhook_inbox"
+WEBHOOK_INBOX_TABLES = {"razorpay_inbox_events", "razorpay_inbox_jobs", "razorpay_inbox_workers"}
 B2C_GST_TABLES = {"billing_tax_approvals", "billing_invoice_adjustments", "billing_supply_events"}
 BILLING_RECEIPT_TABLES = {"billing_receipts", "billing_receipt_audit"}
 BILLING_DOCUMENT_TABLES = {"billing_documents", "billing_document_audit", "billing_series"}
@@ -139,6 +141,7 @@ def clean_environment(url):
 
 def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
     if expected_revision not in (
+        WEBHOOK_INBOX_REVISION,
         B2C_GST_REVISION,
         REVISION,
         SAVINGS_REVISION,
@@ -192,6 +195,7 @@ def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
             PURCHASE_IDENTITY_REVISION,
             CUSTOMER_PROFILE_REVISION,
             B2C_GST_REVISION,
+            WEBHOOK_INBOX_REVISION,
         ]
         if versions != [(expected_revision,)]:
             if (
@@ -204,6 +208,10 @@ def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
                     "Unexpected schema revision; no automatic stamp or migration allowed"
                 )
             expected_revision = versions[0][0]
+        if expected_revision == WEBHOOK_INBOX_REVISION:
+            if not WEBHOOK_INBOX_TABLES.issubset(tables):
+                raise ValueError("Required durable webhook inbox schema is missing")
+            expected_revision = B2C_GST_REVISION
         if expected_revision == B2C_GST_REVISION:
             if not B2C_GST_TABLES.issubset(tables):
                 raise ValueError("Required B2C approval/adjustment/supply schema is missing")
