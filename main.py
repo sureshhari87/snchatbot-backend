@@ -65,6 +65,7 @@ import inbox_broadcast_api
 import push_devices
 import referral_api
 import savings_api
+import webhook_inbox
 from admin_directory import install as install_admin_directory
 from catalogue_admin import install as install_catalogue_admin
 from catalogue_bulk_api import install as install_catalogue_bulk
@@ -7061,6 +7062,8 @@ def database_dependency_status(db: Session) -> dict[str, Any]:
         db.execute(text("SELECT 1"))
         inspector = inspect(db.get_bind())
         required_tables = set(Base.metadata.tables.keys())
+        if not webhook_inbox.enabled():
+            required_tables -= webhook_inbox.TABLES
         existing_tables = set(inspector.get_table_names())
         missing_tables = sorted(required_tables - existing_tables)
         if missing_tables:
@@ -7151,6 +7154,7 @@ def dependency_snapshot(db: Session) -> dict[str, Any]:
         "sms_otp": sms_dependency_status(),
         "oms": optional_service_status(OMS_ENABLED, bool(OMS_BASE_URL), "oms"),
         "razorpay": razorpay_dependency_status(),
+        "razorpay_inbox": webhook_inbox.dependency_status(db),
         "firestore_commerce": firestore_commerce_dependency_status(),
         "firebase_auth": optional_service_status(
             FIREBASE_AUTH_ENABLED, bool(FIREBASE_PROJECT_ID), "firebase_auth"
@@ -9800,12 +9804,49 @@ async def receive_razorpay_webhook(
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=400, detail="Invalid Razorpay webhook payload") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid Razorpay webhook payload")
 
+    if webhook_inbox.enabled():
+        return await run_in_threadpool(persist_razorpay_webhook, db, raw_body, payload, request)
     return await run_in_threadpool(process_razorpay_webhook, db, payload, request)
+
+
+def persist_razorpay_webhook(db, raw_body, payload, request):
+    try:
+        settings = webhook_inbox.settings_from_env()
+    except ValueError:
+        raise HTTPException(503, "Webhook inbox is not configured") from None
+    try:
+        inbox_id, duplicate = webhook_inbox.persist(
+            db,
+            raw_body,
+            payload,
+            request.headers.get("x-razorpay-event-id"),
+            settings,
+            getattr(request.state, "request_id", None),
+        )
+    except webhook_inbox.InboxCollision:
+        db.rollback()
+        log_event("payments.razorpay_inbox_collision", request, level=logging.ERROR)
+        raise HTTPException(409, "Webhook event identity conflict") from None
+    except ValueError:
+        db.rollback()
+        raise HTTPException(400, "Invalid Razorpay webhook envelope") from None
+    except Exception:
+        db.rollback()
+        log_event("payments.razorpay_inbox_unavailable", request, level=logging.ERROR)
+        raise HTTPException(503, "Webhook receipt could not be saved; retry required") from None
+    increment_metric("razorpay_webhooks")
+    log_event(
+        "payments.razorpay_inbox_received",
+        request,
+        inbox_id=inbox_id,
+        status_value="duplicate" if duplicate else "queued",
+    )
+    return MessageResponse(message="ok")
 
 
 def process_razorpay_webhook(db: Session, payload: dict, request: Request):
