@@ -79,6 +79,17 @@ settings equal to `1`. `--once` bounds a future approved run to one event. It
 refuses a working-directory `.env`. Do not start it against staging or production
 as part of this local review.
 
+The entry point is currently staging-only. It verifies the exact
+`STAGING_NEON_HOST`, dedicated `staging_owner` / `snchatbot_staging` identity,
+TLS/direct endpoint, and exact `0043` schema before importing the payment runtime.
+`--check` performs only this read-only preflight, without payment-provider credentials,
+heartbeat writes, queue claims, or feature activation. `--run` additionally
+requires TEST payment credentials, SQL financial checkout configuration, the same
+voucher encryption key already used by Render staging, and disabled push delivery.
+Do not generate a replacement encryption key for the worker. It discards inherited
+libpq defaults that could otherwise redirect the connection. Production worker
+activation requires separate review; it is not supported by this staging entry.
+
 ## Visibility and Future Release Gates
 
 `/ready` includes `razorpay_inbox` with pending/processing/dead-letter counts and a
