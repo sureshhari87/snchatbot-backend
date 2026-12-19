@@ -266,7 +266,7 @@ jobs:
           echo "LOCAL_POSTGRES_BIN=$(pg_config --bindir)" >> "$GITHUB_ENV"
       - run: python -m pip install -r requirements-b2c-test.txt
       - name: Verify migration preservation, immutability and posting races
-        run: python -m pytest tests/test_billing_b2c_postgres.py tests/test_billing_documents_postgres.py tests/test_billing_migration_chain_postgres.py -q --no-cov
+        run: python -m pytest tests/test_billing_b2c_postgres.py tests/test_billing_documents_postgres.py tests/test_billing_migration_chain_postgres.py tests/test_webhook_inbox_postgres.py -q --no-cov
 
   deploy-production:
     name: Production Deploy
