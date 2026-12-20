@@ -61,7 +61,7 @@ def main():
         DATABASE_URL="sqlite://",
         RUN_MIGRATIONS_ON_STARTUP="0",
         ADMIN_BOOTSTRAP_ENABLED="0",
-        SECRET_KEY=secrets.token_urlsafe(32),
+        SECRET_KEY="test-" + secrets.token_urlsafe(32),
         PHONE_AUTH_PEPPER=secrets.token_urlsafe(32),
         FIREBASE_AUTH_ENABLED="0",
         FIRESTORE_COMMERCE_ENABLED="0",
