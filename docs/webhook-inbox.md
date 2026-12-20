@@ -5,6 +5,10 @@ provider configuration change, payment, or live replay is part of this work.
 Actual staging acknowledgment latency must be measured after a separately
 approved deployment. Local timing tests do not prove provider delivery timing.
 
+The dated staging evidence and remaining live acceptance gates are tracked in
+[Staging Webhook Acceptance](staging-webhook-acceptance.md). Those historical
+staging operations are separate from this implementation's local test runs.
+
 ## Behavior
 
 - Only the existing `POST /payments/razorpay/webhook` checkout entry point is
@@ -89,6 +93,15 @@ voucher encryption key already used by Render staging, and disabled push deliver
 Do not generate a replacement encryption key for the worker. It discards inherited
 libpq defaults that could otherwise redirect the connection. Production worker
 activation requires separate review; it is not supported by this staging entry.
+
+For the one-event staging acceptance test, processing additionally requires
+`--run --once --inbox-id <internal-receipt-id>`. This ID is the 32-character
+`inbox_id` from durable ingress, NOT a Razorpay `pay_`, `order_` or header event ID.
+The queue claim is filtered by both scope and this exact receipt. A missing,
+completed, locked, or wrong-scope receipt never falls back to unrelated work.
+This test entry deliberately refuses unbounded/background processing. The earlier
+idle-only private probe was pinned to commit `078a728` and must not be rerun after
+this interface change.
 
 ## Visibility and Future Release Gates
 

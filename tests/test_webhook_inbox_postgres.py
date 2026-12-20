@@ -12,7 +12,7 @@ from threading import Barrier, Event
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
@@ -192,6 +192,32 @@ def test_two_workers_do_not_execute_one_claim_twice(inbox_postgres):
             ).scalar()
             == 1
         )
+
+
+def test_selected_receipt_does_not_fall_back_when_locked_or_done(inbox_postgres):
+    factory = inbox_postgres
+    other, _, _ = new_event(factory)
+    selected, value, _ = new_event(factory)
+    calls = []
+
+    def handler(db, event):
+        calls.append(event)
+        return {"status": "idempotent"}
+
+    with factory() as locked:
+        locked.scalar(select(Job).where(Job.event_id == selected).with_for_update())
+        assert run_one(factory, SETTINGS, handler, NOW, event_id=selected) == "idle"
+    assert run_one(factory, SETTINGS, handler, NOW, event_id=selected) == "done"
+    assert run_one(factory, SETTINGS, handler, NOW, event_id=selected) == "idle"
+    assert len(calls) == 1
+    assert (
+        calls[0]["payload"]["payment"]["entity"]["id"]
+        == value["payload"]["payment"]["entity"]["id"]
+    )
+    with factory() as db:
+        assert db.get(Job, selected).attempts == 1
+        assert db.get(Job, other).state == "pending"
+        assert db.get(Job, other).attempts == 0
 
 
 def test_postgres_crash_recovery_keeps_settlement_once(inbox_postgres):

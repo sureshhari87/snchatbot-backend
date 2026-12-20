@@ -172,13 +172,15 @@ def test_amount_mismatch_does_not_settle_and_requires_review(
     assert db.query(RewardEntry).count() == 0
 
 
-def test_refund_then_capture_keeps_financial_hold_and_rewards_unchanged(
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_adverse_event_then_capture_keeps_financial_hold_and_rewards_unchanged(
     client,
     auth_headers,
     verified_user,
     db,
     provider,
     monkeypatch,
+    kind,
 ):
     factory, checkout, product_id, value = enqueue_checkout(
         client, auth_headers, db, provider, monkeypatch
@@ -188,24 +190,22 @@ def test_refund_then_capture_keeps_financial_hold_and_rewards_unchanged(
         run_one(factory, SETTINGS, main.apply_razorpay_webhook, start, allow_sqlite=True) == "done"
     )
     payment_id = value["payload"]["payment"]["entity"]["id"]
-    provider.refunds["rfnd_Synthetic"] = dict(
-        id="rfnd_Synthetic",
-        entity="refund",
+    reference = ("rfnd" if kind == "refund" else "disp") + "_Synthetic"
+    proof = dict(
+        id=reference,
+        entity=kind,
         payment_id=payment_id,
         amount=checkout["amount"],
         currency="INR",
-        status="processed",
+        status="processed" if kind == "refund" else "open",
     )
-    refund = {
-        "event": "refund.processed",
-        "payload": {
-            "refund": {
-                "entity": provider.refunds["rfnd_Synthetic"],
-            }
-        },
+    getattr(provider, kind + "s")[reference] = proof
+    adverse = {
+        "event": "refund.processed" if kind == "refund" else "payment.dispute.created",
+        "payload": {kind: {"entity": proof}},
     }
     with factory() as session:
-        persist(session, json.dumps(refund).encode(), refund, "evt_refund", SETTINGS, now=start)
+        persist(session, json.dumps(adverse).encode(), adverse, "evt_" + kind, SETTINGS, now=start)
     assert (
         run_one(factory, SETTINGS, main.apply_razorpay_webhook, start, allow_sqlite=True) == "done"
     )
@@ -227,3 +227,101 @@ def test_refund_then_capture_keeps_financial_hold_and_rewards_unchanged(
     assert db.query(RewardEntry).count() == entries
     assert db.get(RewardAccount, verified_user.id).balance_points == 10
     assert db.get(Product, product_id).stock_quantity == 9
+
+
+@pytest.mark.parametrize(
+    "verification,expected_state",
+    [("valid", "done"), ("timeout", "retry"), ("wrong_currency", "dead_letter")],
+)
+def test_selected_paid_replay_preserves_finances_and_does_not_process_another_job(
+    client, auth_headers, verified_user, db, provider, monkeypatch, verification, expected_state
+):
+    factory, checkout, product_id, captured = enqueue_checkout(
+        client, auth_headers, db, provider, monkeypatch
+    )
+    start = utc_now() + timedelta(seconds=1)
+    assert (
+        run_one(factory, SETTINGS, main.apply_razorpay_webhook, start, allow_sqlite=True) == "done"
+    )
+    db.expire_all()
+    baseline_rewards = [
+        (row.id, row.kind, row.points_delta)
+        for row in db.query(RewardEntry).order_by(RewardEntry.id)
+    ]
+    baseline_balance = db.get(RewardAccount, verified_user.id).balance_points
+    other = {
+        "event": "payment.failed",
+        "payload": {
+            "payment": {"entity": {"id": "pay_Unapproved", "order_id": "order_Unapproved"}}
+        },
+    }
+    replay = {**captured, "created_at": 123}
+    with factory() as session:
+        other_id, _ = persist(
+            session,
+            json.dumps(other).encode(),
+            other,
+            "evt_unapproved",
+            SETTINGS,
+            now=start - timedelta(seconds=1),
+        )
+        selected_id, _ = persist(
+            session,
+            json.dumps(replay).encode(),
+            replay,
+            "evt_selected_replay",
+            SETTINGS,
+            now=start,
+        )
+    provider.calls.clear()
+    original = main.call_razorpay
+
+    def verify_existing(method, path, *args, **kwargs):
+        assert method == "GET"
+        assert "Unapproved" not in path
+        if verification == "timeout":
+            raise TimeoutError("Synthetic provider outage")
+        status, entity = original(method, path, *args, **kwargs)
+        if verification == "wrong_currency" and entity.get("entity") == "payment":
+            entity = {**entity, "currency": "USD"}
+        return status, entity
+
+    monkeypatch.setattr(main, "call_razorpay", verify_existing)
+    assert (
+        run_one(
+            factory,
+            SETTINGS,
+            main.apply_razorpay_webhook,
+            start,
+            allow_sqlite=True,
+            event_id=selected_id,
+        )
+        == expected_state
+    )
+    db.expire_all()
+    assert db.get(Product, product_id).stock_quantity == 9
+    assert client.get("/cart", headers=auth_headers).json() == []
+    assert db.get(RewardAccount, verified_user.id).balance_points == baseline_balance
+    assert [
+        (row.id, row.kind, row.points_delta)
+        for row in db.query(RewardEntry).order_by(RewardEntry.id)
+    ] == baseline_rewards
+    assert db.query(OrderSnapshot).filter_by(order_reference=checkout["order_id"]).count() == 1
+    assert db.get(OrderSnapshot, checkout["local_order_id"]).payment_status == "verified"
+    selected = db.get(WebhookInboxJob, selected_id)
+    assert selected.state == expected_state and selected.attempts == 1
+    assert selected.outcome == ("idempotent" if verification == "valid" else None)
+    assert db.get(WebhookInboxJob, other_id).state == "pending"
+    assert db.get(WebhookInboxJob, other_id).attempts == 0
+    if verification == "valid":
+        assert (
+            run_one(
+                factory,
+                SETTINGS,
+                main.apply_razorpay_webhook,
+                start,
+                allow_sqlite=True,
+                event_id=selected_id,
+            )
+            == "idle"
+        )
