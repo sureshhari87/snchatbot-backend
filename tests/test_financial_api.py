@@ -198,7 +198,13 @@ def test_customer_admin_and_account_isolation(client, auth_headers, admin_header
     )
     db.add(other)
     db.commit()
-    headers = {"Authorization": "Bearer " + main.create_access_token({"sub": other.email})}
+    other.hashed_password = main.hash_password("synthetic-account-password")
+    db.commit()
+    login = client.post(
+        "/login", data={"username": other.email, "password": "synthetic-account-password"}
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
     for path in (
         f"/vouchers/{row['id']}",
         f"/vouchers/{row['id']}/code",
@@ -686,7 +692,13 @@ def test_assigned_voucher_is_private_and_cannot_be_redeemed_by_buyer(
         client.post("/vouchers/validate", headers=auth_headers, json=dict(code=code)).status_code
         == 404
     )
-    recipient = {"Authorization": "Bearer " + main.create_access_token({"sub": other.email})}
+    other.hashed_password = main.hash_password("synthetic-account-password")
+    db.commit()
+    login = client.post(
+        "/login", data={"username": other.email, "password": "synthetic-account-password"}
+    )
+    assert login.status_code == 200
+    recipient = {"Authorization": "Bearer " + login.json()["access_token"]}
     response = client.post("/vouchers/validate", headers=recipient, json=dict(code=code))
     assert response.status_code == 200 and response.json()["available_paise"] == 50000
     history = client.get(f"/vouchers/{row['id']}/history", headers=recipient)

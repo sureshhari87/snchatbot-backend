@@ -327,7 +327,13 @@ def test_customer_cannot_confirm_manual_or_complete_and_other_owner_cannot_read(
     )
     db.add(other)
     db.commit()
-    token = main.create_access_token({"sub": other.email})
+    other.hashed_password = main.hash_password("synthetic-account-password")
+    db.commit()
+    login = client.post(
+        "/login", data={"username": other.email, "password": "synthetic-account-password"}
+    )
+    assert login.status_code == 200
+    token = login.json()["access_token"]
     # Test-only credential stays in process memory and is never printed.
     headers = {"Authorization": "Bearer " + token}
     assert request(client, headers, row, q).status_code == 404

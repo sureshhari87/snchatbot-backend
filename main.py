@@ -1689,8 +1689,8 @@ def firebase_username_for_email(db: Session, email: str, firebase_uid: str) -> s
 
 
 def issue_token_pair(db: Session, user: User, request: Request) -> TokenResponse:
-    access_token = create_access_token({"sub": user.email})
     refresh_token, token_jti, family_id = build_refresh_token_for_user(user.email)
+    access_token = create_access_token({"sub": user.email, "uid": user.id, "sid": family_id})
     store_refresh_token(db, user.id, refresh_token, token_jti, family_id, request)
     db.commit()
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
@@ -2503,13 +2503,34 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email = payload.get("sub")
         token_type = payload.get("type")
-        if email is None or token_type != "access":
+        uid = payload.get("uid")
+        sid = payload.get("sid")
+        if (
+            not isinstance(email, str)
+            or token_type != "access"
+            or type(uid) is not int
+            or uid <= 0
+            or not isinstance(sid, str)
+            or not sid
+        ):
             raise credentials_exception from None
     except JWTError:
         raise credentials_exception from None
 
-    user = db.query(User).filter(User.email == email).first()
+    user = db.query(User).filter(User.id == uid, User.email == email).first()
     if user is None:
+        raise credentials_exception
+    active_session = (
+        db.query(RefreshToken.id)
+        .filter(
+            RefreshToken.user_id == uid,
+            RefreshToken.family_id == sid,
+            RefreshToken.is_revoked == False,
+            RefreshToken.expires_at > utc_now(),
+        )
+        .first()
+    )
+    if active_session is None:
         raise credentials_exception
 
     return user
@@ -7397,8 +7418,8 @@ def login(
 
     clear_login_failures(form_data.username, request)
 
-    access_token = create_access_token({"sub": user.email})
     refresh_token, token_jti, family_id = build_refresh_token_for_user(user.email)
+    access_token = create_access_token({"sub": user.email, "uid": user.id, "sid": family_id})
     store_refresh_token(db, user.id, refresh_token, token_jti, family_id, request)
     db.commit()
     log_event("auth.login_success", request, user_id=user.id, email=user.email, success=True)
@@ -7712,10 +7733,12 @@ def refresh_token_endpoint(
 
     revoke_refresh_token(stored_token, "rotated", request)
 
-    new_access_token = create_access_token({"sub": user.email})
     new_refresh_token, new_token_jti, new_family_id = build_refresh_token_for_user(
         user.email,
         stored_token.family_id or family_id,
+    )
+    new_access_token = create_access_token(
+        {"sub": user.email, "uid": user.id, "sid": new_family_id}
     )
     new_token_row = store_refresh_token(
         db,
