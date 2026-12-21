@@ -1,0 +1,29 @@
+# Disabled example only. Do not install or start without a reviewed staging window.
+[Unit]
+Description=Sona STAGING bounded checkout receipt worker
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/snchatbot/staging-webhook-worker.approved
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=snchatbot
+Group=snchatbot
+WorkingDirectory=/opt/snchatbot
+EnvironmentFile=/etc/snchatbot/staging-webhook-worker.env
+ExecStart=/opt/snchatbot/.venv/bin/python -I /opt/snchatbot/scripts/staging_webhook_service.py --serve --inbox-id ${RAZORPAY_WEBHOOK_RECEIPT_ID} --max-cycles 150 --interval 2
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

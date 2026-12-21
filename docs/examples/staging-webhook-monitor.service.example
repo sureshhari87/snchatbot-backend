@@ -1,0 +1,29 @@
+# Disabled example only. No heartbeat writes, queue claims or provider lookups.
+[Unit]
+Description=Sona STAGING bounded read-only checkout queue monitor
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/snchatbot/staging-webhook-monitor.approved
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=snchatbot
+Group=snchatbot
+WorkingDirectory=/opt/snchatbot
+EnvironmentFile=/etc/snchatbot/staging-webhook-monitor.env
+ExecStart=/opt/snchatbot/.venv/bin/python -I /opt/snchatbot/scripts/staging_webhook_service.py --monitor --max-cycles 20 --interval 15
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -353,6 +353,12 @@ def scrub_monitoring_value(value: Any) -> Any:
 
 PAYMENT_MONITORING_EVENTS = frozenset(
     {
+        "payments.razorpay_inbox_worker_stale",
+        "payments.razorpay_inbox_backlog",
+        "payments.razorpay_inbox_dead_letter",
+        "payments.razorpay_inbox_lease_expired",
+        "payments.razorpay_inbox_database_unavailable",
+        "payments.razorpay_inbox_worker_failed",
         "payments.client_amount_mismatch",
         "payments.razorpay_order_amount_mismatch",
         "payments.razorpay_finalization_failed",
@@ -368,7 +374,19 @@ PAYMENT_MONITORING_EVENTS = frozenset(
 def safe_monitoring_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     """Exclude identifiers, free text, provider payloads and customer data."""
     result = {}
-    for key in ("status_code", "expected_amount", "actual_amount", "payment_amount", "duration_ms"):
+    for key in (
+        "status_code",
+        "expected_amount",
+        "actual_amount",
+        "payment_amount",
+        "duration_ms",
+        "pending",
+        "processing",
+        "dead_letter",
+        "expired_leases",
+        "oldest_pending_seconds",
+        "worker_age_seconds",
+    ):
         value = payload.get(key)
         if type(value) in (int, float) and 0 <= value <= 10**12:
             result[key] = value

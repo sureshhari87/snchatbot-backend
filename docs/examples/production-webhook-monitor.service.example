@@ -1,0 +1,29 @@
+# LOCAL PREPARATION ONLY. Requires a separate read-only role and live activation approval.
+[Unit]
+Description=Sona production read-only checkout queue monitor
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/snchatbot/production-webhook-monitor.approved
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=snchatbot
+Group=snchatbot
+WorkingDirectory=/opt/snchatbot
+EnvironmentFile=/etc/snchatbot/production-webhook-monitor.env
+ExecStart=/opt/snchatbot/.venv/bin/python -I /opt/snchatbot/scripts/production_webhook_service.py --monitor
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -106,6 +106,12 @@ reviewed after a new source commit; do not remove their guards to make them run.
 
 ## Still Required Before Production Promotion
 
+Local, default-off staging supervision preparation is described in
+[Staging Webhook Supervision](staging-webhook-supervision.md). It does not activate
+a service or satisfy the production worker/alert-delivery gates by itself.
+A separate [production entry preparation](production-webhook-preparation.md) is
+also local-only; no production connection, migration or activation is approved.
+
 - Genuine provider ACK evidence and staging processing of the selected receipt.
 - Reviewed, supervised worker operation with restart/retry behavior and queue-age,
   stale-heartbeat and dead-letter monitoring. No paid service is authorized here.
