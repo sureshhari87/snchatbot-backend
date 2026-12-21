@@ -6211,6 +6211,7 @@ def build_llm_prompt(
             "instructions": LLM_SYSTEM_INSTRUCTIONS,
             "input": json.dumps(grounded_context, default=str),
             "max_output_tokens": LLM_MAX_TOKENS,
+            "store": False,
         }
         if LLM_MODEL.startswith("gpt-6"):
             payload["reasoning"] = {"effort": "low"}
