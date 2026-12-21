@@ -36,6 +36,7 @@ def test_adverse_webhook_updates_saved_order_once(
 
     monkeypatch.setattr(main, "fetch_razorpay_payment", reject_provider_call)
     monkeypatch.setattr(main, "finalize_razorpay_payment", reject_provider_call)
+    monkeypatch.setattr(main, "call_razorpay", reject_provider_call)
     order = OrderSnapshot(
         user_id=verified_user.id,
         order_reference="order_adverse",
@@ -70,6 +71,37 @@ def test_adverse_webhook_updates_saved_order_once(
             "currency": "INR",
         }
     }
+    provider_reads = []
+    if kind == "refund":
+        refund = payload["payload"]["refund"]["entity"]
+        refund.update(
+            id="rfnd_adverse",
+            entity="refund",
+            status={
+                "refund.created": "pending",
+                "refund.processed": "processed",
+                "refund.failed": "failed",
+            }[event],
+        )
+        processed = event == "refund.processed"
+        provider_payment = dict(
+            payment,
+            entity="payment",
+            captured=True,
+            status="refunded" if processed else "captured",
+            amount_refunded=20000 if processed else 0,
+            refund_status="full" if processed else None,
+        )
+
+        def read_only_provider(method, path, payload=None):
+            assert method == "GET" and payload is None
+            provider_reads.append(path)
+            if path == "payments/pay_adverse":
+                return 200, provider_payment
+            assert path == "payments/pay_adverse/refunds?count=100&skip=0"
+            return 200, {"entity": "collection", "count": 1, "items": [refund]}
+
+        monkeypatch.setattr(main, "call_razorpay", read_only_provider)
     raw = json.dumps(payload).encode()
     headers = {
         "Content-Type": "application/json",
@@ -82,6 +114,15 @@ def test_adverse_webhook_updates_saved_order_once(
     db.refresh(order)
     assert order.payment_status == expected
     assert order.status == "placed"
+    if kind == "refund":
+        assert provider_reads == [
+            "payments/pay_adverse",
+            "payments/pay_adverse/refunds?count=100&skip=0",
+        ]
+        evidence = main.order_raw_payload(order)["razorpay_refund_evidence"]
+        assert evidence["processed_paise"] == (20000 if event == "refund.processed" else 0)
+    else:
+        assert not provider_reads
     events_after_first = db.query(ExternalIntegrationEvent).count()
 
     duplicate = client.post("/payments/razorpay/webhook", content=raw, headers=headers)
