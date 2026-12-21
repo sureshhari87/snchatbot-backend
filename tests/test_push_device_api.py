@@ -118,7 +118,9 @@ def test_owner_auth_validation_and_idempotency(
 
 
 @pytest.mark.parametrize("all_devices", [False, True])
-def test_logout_revokes_device(enabled, client, db, auth_headers, token_pair, all_devices):
+def test_logout_revokes_device(
+    enabled, client, db, auth_headers, token_pair, all_devices, verified_user
+):
     assert (
         client.put("/users/me/push-device", headers=auth_headers, json=body(token_pair)).status_code
         == 200
@@ -133,12 +135,22 @@ def test_logout_revokes_device(enabled, client, db, auth_headers, token_pair, al
     assert db.query(PushDevice).count() == 0
     assert (
         client.put("/users/me/push-device", headers=auth_headers, json=body(token_pair)).status_code
+        == 401
+    )
+    fresh = client.post("/login", data={"username": verified_user.email, "password": "testpass123"})
+    assert fresh.status_code == 200
+    fresh_headers = {"Authorization": "Bearer " + fresh.json()["access_token"]}
+    assert (
+        client.put(
+            "/users/me/push-device", headers=fresh_headers, json=body(token_pair)
+        ).status_code
         == 409
     )
+    assert db.query(PushDevice).count() == 0
 
 
 def test_refresh_keeps_device_old_token_logout_revokes_family(
-    enabled, client, db, auth_headers, token_pair
+    enabled, client, db, auth_headers, token_pair, verified_user
 ):
     assert (
         client.put("/users/me/push-device", headers=auth_headers, json=body(token_pair)).status_code
@@ -158,5 +170,15 @@ def test_refresh_keeps_device_old_token_logout_revokes_family(
         client.put(
             "/users/me/push-device", headers=auth_headers, json=body(rotated.json())
         ).status_code
+        == 401
+    )
+    fresh = client.post("/login", data={"username": verified_user.email, "password": "testpass123"})
+    assert fresh.status_code == 200
+    fresh_headers = {"Authorization": "Bearer " + fresh.json()["access_token"]}
+    assert (
+        client.put(
+            "/users/me/push-device", headers=fresh_headers, json=body(rotated.json())
+        ).status_code
         == 409
     )
+    assert db.query(PushDevice).count() == 0
