@@ -9518,6 +9518,19 @@ def list_my_complaints(
     )
 
 
+CHECKOUT_PAUSE_CONFIG_KEY = "commerce.new_checkout_paused"
+
+
+def require_new_checkout_open(db: Session) -> None:
+    entry = db.query(AppConfigEntry).filter_by(key=CHECKOUT_PAUSE_CONFIG_KEY).first()
+    if entry is not None and entry.value.strip().lower() != "false":
+        # Treat an invalid explicit setting as paused. No change to existing payments.
+        raise HTTPException(
+            status_code=503,
+            detail="New orders are temporarily paused. Please try again later.",
+        )
+
+
 @app.post("/payments/razorpay/orders", response_model=RazorpayOrderOut)
 def create_razorpay_checkout_order(
     request: Request,
@@ -9525,6 +9538,7 @@ def create_razorpay_checkout_order(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_new_checkout_open(db)
     if not razorpay_checkout_is_configured():
         raise HTTPException(status_code=503, detail="Razorpay checkout API is not configured")
 

@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import json
 
+import pytest
+
 import main
 from models import AppConfigEntry, CommerceCartItem, Product, User
 
@@ -36,7 +38,10 @@ def configure_delivery(db):
     db.commit()
 
 
-def test_catalogue_wishlist_cart_delivery_payment(client, auth_headers, db, monkeypatch):
+@pytest.mark.parametrize("pause_after_order", [False, True])
+def test_catalogue_wishlist_cart_delivery_payment(
+    client, auth_headers, db, monkeypatch, pause_after_order
+):
     configure_delivery(db)
     product = db.query(Product).filter(Product.in_stock.is_(True)).first()
     stock = product.stock_quantity
@@ -96,6 +101,9 @@ def test_catalogue_wishlist_cart_delivery_payment(client, auth_headers, db, monk
     )
     assert response.status_code == 200, response.text
     assert response.json()["server_calculated"] is True
+    if pause_after_order:
+        db.add(AppConfigEntry(key=main.CHECKOUT_PAUSE_CONFIG_KEY, value="true"))
+        db.commit()
     signature = hmac.new(
         b"test_secret", b"order_migration|pay_migration", hashlib.sha256
     ).hexdigest()
@@ -150,3 +158,41 @@ def test_stock_and_delivery_rejection(client, auth_headers, db):
         client.post("/cart", headers=auth_headers, json={"product_id": product.id}).status_code
         == 409
     )
+
+
+@pytest.mark.parametrize("financial_enabled", [False, True])
+@pytest.mark.parametrize("value", ["true", "unrecognised"])
+def test_order_create_pause_stops_provider_calls(
+    client, auth_headers, db, monkeypatch, financial_enabled, value
+):
+    db.add(AppConfigEntry(key=main.CHECKOUT_PAUSE_CONFIG_KEY, value=value))
+    db.commit()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Paused checkout must not reach the payment provider")
+
+    monkeypatch.setattr(main, "RAZORPAY_KEY_ID", "rzp_test_pause_fixture")
+    monkeypatch.setattr(main, "RAZORPAY_KEY_SECRET", "test-fixture-only")
+    monkeypatch.setattr(main, "call_razorpay", unexpected)
+    monkeypatch.setattr(main.financial_checkout, "ENABLED", financial_enabled)
+    response = client.post(
+        "/payments/razorpay/orders",
+        headers=auth_headers,
+        json={"commerce_source": "fastapi", "request_key": "pause-fixture"},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "New orders are temporarily paused. Please try again later."
+    )
+
+
+def test_config_can_reopen_checkout(db):
+    entry = AppConfigEntry(key=main.CHECKOUT_PAUSE_CONFIG_KEY, value="true")
+    db.add(entry)
+    db.commit()
+    with pytest.raises(main.HTTPException) as caught:
+        main.require_new_checkout_open(db)
+    assert caught.value.status_code == 503
+    entry.value = "false"
+    db.commit()
+    main.require_new_checkout_open(db)
