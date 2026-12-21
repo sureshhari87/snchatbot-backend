@@ -72,7 +72,8 @@ def provider_timing(function):
             try:
                 _bucket(current["provider"], label, _duration(started), failed)
             except Exception:
-                pass
+                if current is not None:
+                    current["collection_errors"] += 1
 
     return measured
 
@@ -88,12 +89,13 @@ def phase(name):
             try:
                 current["phases_ms"][name] = round(_duration(started), 3)
             except Exception:
-                pass
+                if current is not None:
+                    current["collection_errors"] += 1
 
 
 @contextmanager
 def capture(emit, request, *, sql_timing_available):
-    current = {"provider": {}, "sql": {}, "phases_ms": {}}
+    current = {"provider": {}, "sql": {}, "phases_ms": {}, "collection_errors": 0}
     token = _active.set(current)
     started = _now()
     complete = False
@@ -113,14 +115,17 @@ def capture(emit, request, *, sql_timing_available):
                 provider_timings=current["provider"],
                 sql_timings=current["sql"],
                 sql_timing_available=bool(sql_timing_available),
+                collection_errors=current["collection_errors"],
                 durations_overlap=True,
             )
         except Exception:
             # Diagnostics must not change the original return value or exception.
-            pass
+            if current is not None:
+                current["collection_errors"] += 1
 
 
 def _before_sql(conn, cursor, statement, parameters, context, executemany):
+    current = None
     try:
         current = _active.get()
         if current is None:
@@ -129,10 +134,12 @@ def _before_sql(conn, cursor, statement, parameters, context, executemany):
         kind = kind if kind in {"SELECT", "INSERT", "UPDATE", "DELETE"} else "OTHER"
         setattr(context, _SQL_MARK, (current, kind, _now()))
     except Exception:
-        pass
+        if current is not None:
+            current["collection_errors"] += 1
 
 
 def _finish_sql(context, failed=False):
+    current = None
     try:
         measurement = getattr(context, _SQL_MARK, None)
         if measurement is None:
@@ -141,7 +148,8 @@ def _finish_sql(context, failed=False):
         current, kind, started = measurement
         _bucket(current["sql"], kind, _duration(started), failed)
     except Exception:
-        pass
+        if current is not None:
+            current["collection_errors"] += 1
 
 
 def _after_sql(conn, cursor, statement, parameters, context, executemany):

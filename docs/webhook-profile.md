@@ -22,3 +22,4 @@ not proof of provider-side receipt time.
 Provider verification, financial locks, adverse-event checks, settlement, idempotency and
 commit ordering are preserved. Diagnostic failures must not replace the business result.
 Only a separately approved source deployment can make these logs appear on staging.
+Diagnostic collection failures are counted in collection_errors; a nonzero count means the timing profile is incomplete. 

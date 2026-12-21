@@ -198,3 +198,41 @@ def test_concurrent_profiles_do_not_mix():
         second = pool.submit(run, "orders/order_private")
         assert set(first.result()["provider_timings"]) == {"GET:payments"}
         assert set(second.result()["provider_timings"]) == {"GET:orders"}
+
+
+def test_provider_collection_error_is_visible_and_preserves_return(monkeypatch):
+    records = []
+    result = (200, {"private": "synthetic"})
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("synthetic diagnostic failure")
+
+    @profile.provider_timing
+    def provider(method, path):
+        return result
+
+    monkeypatch.setattr(profile, "_bucket", broken)
+    with profile.capture(collect(records), None, sql_timing_available=False):
+        assert provider("GET", "orders/order_private") is result
+    assert records[0]["collection_errors"] == 1
+    assert records[0]["profile_complete"] is True
+    assert "synthetic diagnostic failure" not in str(records)
+
+
+def test_sql_collection_error_does_not_change_query(monkeypatch):
+    engine = create_engine("sqlite://")
+    records = []
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("synthetic diagnostic failure")
+
+    try:
+        assert profile.install_sql_timing(engine)
+        monkeypatch.setattr(profile, "_bucket", broken)
+        with engine.connect() as conn:
+            with profile.capture(collect(records), None, sql_timing_available=True):
+                assert conn.execute(text("SELECT 1")).scalar() == 1
+        assert records[0]["collection_errors"] == 1
+        assert records[0]["profile_complete"] is True
+    finally:
+        engine.dispose()
