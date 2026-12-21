@@ -35,7 +35,7 @@ from pwdlib import PasswordHash
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import String as SqlString
-from sqlalchemy import and_, cast, func, inspect, or_, text
+from sqlalchemy import and_, case, cast, func, inspect, or_, text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
@@ -646,6 +646,7 @@ METRICS: dict[str, int] = {
     "token_refreshes": 0,
     "feedback_total": 0,
     "feedback_not_helpful": 0,
+    "feedback_unsafe_content": 0,
     "errors_total": 0,
     "admin_actions": 0,
     "external_alerts_sent": 0,
@@ -659,6 +660,7 @@ FEEDBACK_COUNTS: dict[str, int] = {
     "negative": 0,
     "neutral": 0,
     "not_helpful": 0,
+    "unsafe_content": 0,
 }
 
 
@@ -4220,6 +4222,25 @@ def firestore_order_item_payload(
     }
 
 
+# Launch uses Sequel B2C. Limit is rupees 5,00,000 per shipment;
+# conservatively cap the whole cart instead of splitting consignments.
+SEQUEL_SHIPMENT_LIMIT_PAISE = 50_000_000
+
+
+def require_sequel_shipment_limit(subtotal_paise: int, currency: str) -> None:
+    """Gate new merchandise checkout on the pre-discount server subtotal."""
+    if currency != "INR":
+        raise HTTPException(422, "Jewellery delivery checkout supports INR only")
+    if type(subtotal_paise) is not int or subtotal_paise < 0:
+        raise HTTPException(409, "Shipment value requires pricing review")
+    if subtotal_paise > SEQUEL_SHIPMENT_LIMIT_PAISE:
+        raise HTTPException(
+            422,
+            "This cart exceeds the Rs. 5,00,000 delivery shipment limit. "
+            "Please contact Sona Jewellers to arrange delivery before paying.",
+        )
+
+
 def firestore_checkout_calculation(
     db: Session,
     payload: RazorpayOrderCreate,
@@ -4313,6 +4334,8 @@ def firestore_checkout_calculation(
             status_code=422,
             detail="Checkout total must be at least Rs. 1. Refresh product pricing.",
         )
+
+    require_sequel_shipment_limit(subtotal_paise, currency)
 
     subtotal_rupees = razorpay_order_total(subtotal_paise)
     coupon = firestore_validate_coupon(client, request_coupon_code(payload), subtotal_rupees)
@@ -4540,6 +4563,8 @@ def authoritative_checkout_calculation(
             status_code=422,
             detail="Checkout total must be at least Rs. 1. Refresh product pricing.",
         )
+
+    require_sequel_shipment_limit(subtotal_paise, currency)
 
     coupon_code = request_coupon_code(payload)
     gift_voucher_code = request_gift_voucher_code(payload)
@@ -6380,6 +6405,8 @@ def feedback_type_from_payload(payload: FeedbackCreate) -> str:
 
 
 def feedback_sentiment(feedback_type: str, rating: int | None) -> str:
+    if feedback_type == "unsafe_content":
+        return "negative"
     if feedback_type == "thumbs_up" or (rating is not None and rating >= 4):
         return "positive"
     if feedback_type in {"thumbs_down", "not_helpful"} or (rating is not None and rating <= 2):
@@ -6388,7 +6415,7 @@ def feedback_sentiment(feedback_type: str, rating: int | None) -> str:
 
 
 def feedback_needs_review(feedback_type: str, sentiment: str) -> bool:
-    return feedback_type == "not_helpful" or sentiment == "negative"
+    return feedback_type in {"not_helpful", "unsafe_content"} or sentiment == "negative"
 
 
 def record_chat_analytics(
@@ -6521,7 +6548,7 @@ def review_reasons(
         reasons.append("no_results")
     if row.low_conversion:
         reasons.append("low_conversion_search")
-    if feedback and feedback.feedback_type in {"thumbs_down", "not_helpful"}:
+    if feedback and feedback.feedback_type in {"thumbs_down", "not_helpful", "unsafe_content"}:
         reasons.append(feedback.feedback_type)
     return reasons
 
@@ -6534,13 +6561,21 @@ def transcript_review_items(
     limit = min(max(limit, 1), 100)
     negative_feedback = (
         db.query(ResponseFeedback)
-        .filter(ResponseFeedback.feedback_type.in_(["thumbs_down", "not_helpful"]))
-        .order_by(ResponseFeedback.created_at.desc())
+        .filter(
+            ResponseFeedback.feedback_type.in_(["thumbs_down", "not_helpful", "unsafe_content"])
+        )
+        .order_by(ResponseFeedback.created_at.desc(), ResponseFeedback.id.desc())
         .all()
     )
     latest_feedback_by_response = {}
     for feedback in negative_feedback:
-        if feedback.response_id and feedback.response_id not in latest_feedback_by_response:
+        if not feedback.response_id:
+            continue
+        previous = latest_feedback_by_response.get(feedback.response_id)
+        if previous is None or (
+            feedback.feedback_type == "unsafe_content"
+            and previous.feedback_type != "unsafe_content"
+        ):
             latest_feedback_by_response[feedback.response_id] = feedback
     negative_response_ids = list(latest_feedback_by_response.keys())
 
@@ -6556,6 +6591,16 @@ def transcript_review_items(
     if not include_reviewed:
         query = query.filter(ChatResponseAnalytics.reviewed_at.is_(None))
 
+    # Safety reports must remain visible even if ordinary feedback was newer.
+    unsafe_ids = [
+        response_id
+        for response_id, feedback in latest_feedback_by_response.items()
+        if feedback.feedback_type == "unsafe_content"
+    ]
+    if unsafe_ids:
+        query = query.order_by(
+            case((ChatResponseAnalytics.response_id.in_(unsafe_ids), 0), else_=1)
+        )
     rows = query.order_by(ChatResponseAnalytics.created_at.desc()).limit(limit).all()
     items = []
     for row in rows:
@@ -6580,6 +6625,9 @@ def transcript_review_items(
                     }
                     if feedback
                     else None
+                ),
+                "safety_report_id": (
+                    feedback.id if feedback and feedback.feedback_type == "unsafe_content" else None
                 ),
                 "reviewed_at": row.reviewed_at,
                 "review_notes": row.review_notes,
@@ -8806,10 +8854,30 @@ def admin_mark_chat_transcript_reviewed(
     row = (
         db.query(ChatResponseAnalytics)
         .filter(ChatResponseAnalytics.response_id == response_id)
+        .with_for_update()
         .first()
     )
     if not row:
         raise HTTPException(status_code=404, detail="Chat response not found")
+
+    # The report writer uses the same response-row lock. If a report wins
+    # the race, an older moderator page cannot acknowledge it accidentally.
+    safety_report = (
+        db.query(ResponseFeedback)
+        .filter(
+            ResponseFeedback.response_id == response_id,
+            ResponseFeedback.user_id == row.user_id,
+            ResponseFeedback.feedback_type == "unsafe_content",
+        )
+        .order_by(ResponseFeedback.created_at.desc(), ResponseFeedback.id.desc())
+        .first()
+    )
+    current_report_id = safety_report.id if safety_report else None
+    if payload.safety_report_id != current_report_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Safety report changed. Refresh the review queue before marking reviewed.",
+        )
 
     row.reviewed_at = utc_now()
     row.review_notes = payload.notes
@@ -10154,26 +10222,52 @@ def submit_feedback(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    feedback_type = feedback_type_from_payload(payload)
+    is_safety_report = feedback_type == "unsafe_content"
+    if is_safety_report and (
+        not payload.response_id or payload.rating is not None or payload.helpful is not None
+    ):
+        raise HTTPException(
+            status_code=422, detail="Safety reports require a response ID and no rating"
+        )
+
     analytics = None
     if payload.response_id:
-        analytics = (
-            db.query(ChatResponseAnalytics)
-            .filter(
-                ChatResponseAnalytics.response_id == payload.response_id,
-                ChatResponseAnalytics.user_id == current_user.id,
-            )
-            .first()
+        query = db.query(ChatResponseAnalytics).filter(
+            ChatResponseAnalytics.response_id == payload.response_id,
+            ChatResponseAnalytics.user_id == current_user.id,
         )
+        # Serialize reports for the same response. Do not allow another user
+        # to create a report against a response they do not own.
+        if is_safety_report:
+            query = query.with_for_update()
+        analytics = query.first()
         if not analytics:
             raise HTTPException(status_code=404, detail="Chat response not found")
 
-    feedback_type = feedback_type_from_payload(payload)
+    if is_safety_report:
+        previous = (
+            db.query(ResponseFeedback)
+            .filter(
+                ResponseFeedback.response_id == payload.response_id,
+                ResponseFeedback.user_id == current_user.id,
+                ResponseFeedback.feedback_type == "unsafe_content",
+            )
+            .first()
+        )
+        if previous:
+            return MessageResponse(message="Safety report already received")
+
     sentiment = feedback_sentiment(feedback_type, payload.rating)
     increment_metric("feedback_total")
-    FEEDBACK_COUNTS[sentiment] += 1
+    if not is_safety_report:
+        FEEDBACK_COUNTS[sentiment] += 1
     if feedback_type == "not_helpful":
         increment_metric("feedback_not_helpful")
         FEEDBACK_COUNTS["not_helpful"] += 1
+    if is_safety_report:
+        increment_metric("feedback_unsafe_content")
+        FEEDBACK_COUNTS["unsafe_content"] += 1
 
     feedback = ResponseFeedback(
         response_id=payload.response_id,
@@ -10187,7 +10281,11 @@ def submit_feedback(
     )
     db.add(feedback)
 
-    if analytics and feedback_needs_review(feedback_type, sentiment):
+    if analytics and is_safety_report:
+        # A new safety report reopens an already reviewed transcript.
+        # Keep existing review notes; a moderator may need that context.
+        analytics.reviewed_at = None
+    elif analytics and feedback_needs_review(feedback_type, sentiment):
         if not analytics.low_conversion:
             increment_metric("low_conversion_searches")
         analytics.low_conversion = True

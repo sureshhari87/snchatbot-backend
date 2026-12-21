@@ -706,7 +706,9 @@ class OrderLookupOut(BaseModel):
 
 class FeedbackCreate(BaseModel):
     response_id: Optional[str] = None
-    feedback_type: Optional[Literal["thumbs_up", "thumbs_down", "not_helpful", "neutral"]] = None
+    feedback_type: Optional[
+        Literal["thumbs_up", "thumbs_down", "not_helpful", "neutral", "unsafe_content"]
+    ] = None
     helpful: Optional[bool] = None
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     context: Optional[str] = None
@@ -742,6 +744,7 @@ class LeadStatusUpdate(BaseModel):
 
 class TranscriptReviewUpdate(BaseModel):
     notes: Optional[str] = None
+    safety_report_id: Optional[int] = Field(default=None, ge=1)
 
 
 class ChatRequest(BaseModel):
