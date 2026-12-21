@@ -4745,7 +4745,10 @@ def order_already_finalized(order: OrderSnapshot, payment_id: str) -> bool:
     finalization = order_finalization(order)
     if finalization.get("status") == "finalized" and finalization.get("payment_id") == payment_id:
         return True
-    return order.payment_status in {"verified", "paid"} and order.payment_reference == payment_id
+    return (
+        order.payment_status in {"verified", "paid", "partially_refunded", "refunded"}
+        and order.payment_reference == payment_id
+    )
 
 
 def fetch_razorpay_payment(
@@ -5572,6 +5575,8 @@ def apply_razorpay_webhook(
         result = financial_events.handle(db, payload, sys.modules[__name__])
         if result is not None:
             return result
+    import legacy_refunds
+
     event_name = str(payload.get("event") or "unknown")
     payment = razorpay_entity(payload, "payment")
     refund = razorpay_entity(payload, "refund")
@@ -5589,6 +5594,11 @@ def apply_razorpay_webhook(
         razorpay_order_id or None,
         payment_id or None,
     )
+    # Without a provider event ID, distinct refunds must not collide on payment ID.
+    if event_name in legacy_refunds.REFUND_EVENTS and not payload.get("id"):
+        refund_id = refund.get("id")
+        if isinstance(refund_id, str) and refund_id:
+            event_id = f"{event_name}:{refund_id}"
     if razorpay_webhook_event_exists(db, event_id):
         return {
             "event": event_name,
@@ -5603,6 +5613,7 @@ def apply_razorpay_webhook(
         "payment_id": payment_id or None,
         "razorpay_order_id": razorpay_order_id or None,
         "payment_status": payment.get("status") or None,
+        "refund_id": refund.get("id") or None,
         "amount": amount,
         "currency": currency,
     }
@@ -5630,7 +5641,36 @@ def apply_razorpay_webhook(
 
     if order is not None:
         status_value = "received"
-        if event_name == "payment.captured":
+        if event_name in legacy_refunds.REFUND_EVENTS:
+            normalized_status, evidence = legacy_refunds.reconcile(
+                sys.modules[__name__],
+                order,
+                event_name,
+                refund,
+                payment_id,
+                order_expected_amount(order),
+                order_currency(order),
+            )
+            previous = order_raw_payload(order).get("razorpay_refund_evidence")
+            if isinstance(previous, dict):
+                old_total = previous.get("processed_paise", 0)
+                if type(old_total) is not int or old_total > evidence["processed_paise"]:
+                    raise HTTPException(503, "Refund evidence regressed; reconciliation required")
+                if previous.get("payment_id") != payment_id:
+                    raise HTTPException(503, "Refund payment binding changed")
+                old_refs = previous.get("processed_refunds")
+                if not isinstance(old_refs, dict) or any(
+                    evidence["processed_refunds"].get(key) != amount
+                    for key, amount in old_refs.items()
+                ):
+                    raise HTTPException(503, "Processed refund identity changed")
+            order.payment_status = normalized_status
+            append_order_raw_payload(order, "razorpay_refund_evidence", evidence)
+            response_payload["refund_evidence"] = evidence
+            status_value = "updated"
+        elif event_name == "payment.captured" and order.payment_status in legacy_refunds.PROCESSED:
+            status_value = "ignored_out_of_order"
+        elif event_name == "payment.captured":
             if not payment_id:
                 status_value = "finalization_failed"
                 response_payload["error"] = "Missing Razorpay payment id"
@@ -5658,7 +5698,9 @@ def apply_razorpay_webhook(
             normalized_dispute_status = razorpay_dispute_status(event_name)
             normalized_status = normalized_payment_status or normalized_dispute_status
             if normalized_status:
-                if normalized_status == "failed" and order.payment_status in {"verified", "paid"}:
+                if normalized_payment_status and order.payment_status in legacy_refunds.PROCESSED:
+                    status_value = "ignored_out_of_order"
+                elif normalized_status == "failed" and order.payment_status in {"verified", "paid"}:
                     status_value = "ignored_out_of_order"
                 else:
                     order.payment_status = normalized_status
