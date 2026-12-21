@@ -9094,11 +9094,92 @@ def admin_update_complaint(
     db: Session = Depends(get_db),
 ):
     complaint = get_record_or_404(db, ComplaintTicket, ticket_id, "Complaint ticket not found")
+    if complaint.category.strip().lower() == "account_deletion":
+        raise HTTPException(409, "Use the dedicated account-deletion review workflow")
     complaint.status = status_in.status
     db.commit()
     db.refresh(complaint)
     log_admin_action(request, admin_user, "update_status", "complaint", complaint.id)
     return complaint
+
+
+@app.get("/admin/account-deletion-requests")
+def admin_account_deletion_requests(
+    limit: int = Query(default=100, ge=1, le=500),
+    admin_user: User = Depends(require_permission("support:manage")),
+    db: Session = Depends(get_db),
+):
+    tickets = (
+        db.query(ComplaintTicket)
+        .filter(func.lower(func.trim(ComplaintTicket.category)) == "account_deletion")
+        .order_by(ComplaintTicket.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": ticket.id,
+            "user_id": ticket.user_id,
+            "status": ticket.status
+            if ticket.status in {"deletion_requested", "deletion_under_review"}
+            else "legacy_needs_review",
+            "created_at": ticket.created_at,
+        }
+        for ticket in tickets
+    ]
+
+
+@app.post("/admin/account-deletion-requests/{ticket_id}/review")
+def admin_begin_account_deletion_review(
+    ticket_id: int,
+    request: Request,
+    admin_user: User = Depends(require_permission("support:manage")),
+    db: Session = Depends(get_db),
+):
+    ticket = (
+        db.query(ComplaintTicket)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .with_for_update()
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(404, "Deletion request not found")
+    owner = db.query(User).filter(User.id == ticket.user_id).first()
+    if owner is None or owner.is_admin:
+        raise HTTPException(409, "Customer account requires manual review")
+    ticket.status = "deletion_under_review"
+    db.commit()
+    log_admin_action(request, admin_user, "begin_review", "account_deletion", ticket_id)
+    return {"id": ticket.id, "status": ticket.status, "erasure_completed": False}
+
+
+@app.get("/admin/account-deletion-requests/{ticket_id}/inventory")
+def admin_account_deletion_inventory(
+    ticket_id: int,
+    admin_user: User = Depends(require_permission("support:manage")),
+    db: Session = Depends(get_db),
+):
+    from account_deletion_inventory import inventory_account
+
+    ticket = (
+        db.query(ComplaintTicket)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(404, "Deletion request not found")
+    if ticket.status != "deletion_under_review":
+        raise HTTPException(409, "Start the dedicated deletion review first")
+    try:
+        return inventory_account(db.connection(), ticket.user_id)
+    except ValueError:
+        raise HTTPException(409, "Customer account requires manual review") from None
 
 
 @app.get("/admin/orders", response_model=list[OrderSnapshotOut])
@@ -9549,6 +9630,44 @@ def create_complaint_ticket(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if payload.category.strip().lower() == "account_deletion":
+        if current_user.is_admin:
+            raise HTTPException(403, "Customer account required")
+        if len(payload.message) > 2000:
+            raise HTTPException(422, "Deletion request is too long")
+        owner = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+        if owner is None or owner.is_admin:
+            raise HTTPException(403, "Customer account required")
+        existing = (
+            db.query(ComplaintTicket)
+            .filter(
+                ComplaintTicket.user_id == owner.id,
+                func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+            )
+            .order_by(ComplaintTicket.id.desc())
+            .with_for_update()
+            .first()
+        )
+        if existing is not None:
+            # A legacy closed ticket is not evidence that erasure happened.
+            if existing.status not in {"deletion_requested", "deletion_under_review"}:
+                existing.status = "deletion_requested"
+                db.commit()
+                db.refresh(existing)
+            return existing
+        complaint = ComplaintTicket(
+            user_id=owner.id,
+            category="account_deletion",
+            order_reference=None,
+            priority="high",
+            message=payload.message,
+            status="deletion_requested",
+        )
+        db.add(complaint)
+        db.commit()
+        db.refresh(complaint)
+        return complaint
+
     complaint = ComplaintTicket(
         user_id=current_user.id,
         order_reference=payload.order_reference,
