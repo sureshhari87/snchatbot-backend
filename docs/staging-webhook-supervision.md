@@ -135,12 +135,59 @@ Sources: [systemd service supervision](https://www.freedesktop.org/software/syst
 - External networking was blocked in the test process. No real monitoring
   destination, payment provider, Neon database or customer record was accessed.
 
-## Acceptance Still Pending
+## Acceptance Status
 
-- Review/commit/CI of this preparation; no deployment is implied by local tests.
+A private one-cycle monitor diagnostic has completed under separate staging-only
+approval; no persistent service is activated. Ten offline tests passed using
+temporary data, the real monitor/backend scrubber and
+fake HTTP delivery. Its database access is read-only with an additional SQL guard.
+Only one expected staging worker-stale alert can reach the approved Sentry ingest
+endpoint; a one-use marker prevents repeat delivery attempts. It does not use the
+optional alert webhook or activate a worker, heartbeat or persistent monitor.
+The completed run used hidden staging-URL/Sentry-DSN entry, without saving values.
+Its one-shot diagnostic transport is not a test of installed-service retry rules.
+An ingest response alone does not prove event visibility or downstream notification
+delivery; the user confirmation below supplies visibility evidence for this event.
+
+The first separately approved staging sample stopped before any Sentry send: its
+private SQL guard rejected the monitor's SQLAlchemy-compiled read-only transaction
+command. No alert-attempt marker was created. The guard now permits only that
+exact command, in addition to the existing approved reads. A regression test and
+a new password-protected loopback PostgreSQL test passed; the latter verified
+server-side read-only mode, one fake HTTP POST and unchanged empty inbox/heartbeat
+tables. The disposable cluster was stopped. A fresh approval then authorized one
+corrected staging cycle. It returned HTTP 200 for
+`payments.razorpay_inbox_worker_stale`, environment `staging`, event
+`6f7071a532234a0ea922df8124ccc550`. The user confirmed the exact Event ID in Sentry.
+The user also confirmed receiving an email regarding this event. This completes
+the one-cycle worker-stale event visibility and email-delivery check, not other
+recipients/channels/rules, queue conditions, default transport retries or installed
+monitoring.
+Database access remained read-only; no worker, heartbeat, provider call, Render
+change or saved credential was involved. No monitor remains running. Retain the
+one-use alert marker and do not resend this completed diagnostic.
+
+- Preparation review/commit/CI is complete at `6888e827`; GitHub Actions run
+  `50772126095` passed and the production deployment job was skipped. No worker
+  or monitor installation or activation is implied.
+- One staging diagnostic received Sentry SDK acceptance. The user confirmed event
+  `053ef3f7c26b4358b57e259f6097be39`; no separate webhook acceptance was reported.
+  That diagnostic must not be resent. Event receipt does not test queue-condition
+  alerts, destination notification rules, or a running monitor.
+- The separately approved heartbeat-only staging lifecycle exercise passed using
+  reviewed loop code at `6888e827`: graceful stop, forced stop, restart and owned
+  heartbeat cleanup. The empty event/job tables stayed fenced and unchanged; no
+  events or provider calls occurred, credentials were not saved, and Render
+  settings were not changed. No test worker remains running. The private one-use
+  marker is retained. This is a Windows parent/child harness result, not native
+  service installation, restart-policy, event-processing or host-outage acceptance.
 - Support-confirmed eligibility and a coordinated genuine TEST replay window.
-- Real staging alert receipt in Sentry/the approved destination, matched to logs.
-- Operator-approved installation, forced-stop/restart and host-outage exercises.
+- One-cycle worker-stale event visibility and its email notification are
+  user-confirmed as above. Live delivery for other queue conditions, continuous
+  monitoring and broader notification-rule/channel coverage remain pending;
+  optional webhook delivery remains unconfirmed.
+- Operator-approved native service installation/restart-policy and host-outage
+  exercises. The bounded heartbeat harness above does not satisfy these gates.
 - Separate approval of production connections, installation, activation and
   permanent worker/monitor hosting. Current staging guards must remain intact.
 - Production cutover gates in [the acceptance checklist](staging-webhook-acceptance.md).
