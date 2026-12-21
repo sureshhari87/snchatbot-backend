@@ -67,6 +67,7 @@ import push_devices
 import referral_api
 import savings_api
 import webhook_inbox
+import webhook_profile
 from admin_directory import install as install_admin_directory
 from catalogue_admin import install as install_catalogue_admin
 from catalogue_bulk_api import install as install_catalogue_bulk
@@ -3615,6 +3616,7 @@ def razorpay_api_headers() -> dict[str, str]:
     return {"Authorization": f"Basic {token}"}
 
 
+@webhook_profile.provider_timing
 def call_razorpay(
     method: str,
     path: str,
@@ -9874,18 +9876,22 @@ def persist_razorpay_webhook(db, raw_body, payload, request):
 
 def process_razorpay_webhook(db: Session, payload: dict, request: Request):
     """Keep blocking SQL and provider calls off the ASGI event loop."""
-    result = apply_razorpay_webhook(db, payload)
-    increment_metric("razorpay_webhooks")
-    db.commit()
-    log_event(
-        "payments.razorpay_webhook_received",
-        request,
-        event_name=result["event"],
-        status_value=result["status"],
-        order_reference=result["order_reference"],
-        payment_id=result["payment_id"],
-    )
-    return MessageResponse(message="ok")
+    sql_timing_available = webhook_profile.install_sql_timing(engine)
+    with webhook_profile.capture(log_event, request, sql_timing_available=sql_timing_available):
+        with webhook_profile.phase("handler"):
+            result = apply_razorpay_webhook(db, payload)
+        increment_metric("razorpay_webhooks")
+        with webhook_profile.phase("commit"):
+            db.commit()
+        log_event(
+            "payments.razorpay_webhook_received",
+            request,
+            event_name=result["event"],
+            status_value=result["status"],
+            order_reference=result["order_reference"],
+            payment_id=result["payment_id"],
+        )
+        return MessageResponse(message="ok")
 
 
 @app.post("/orders/sync", response_model=OrderSnapshotOut)
