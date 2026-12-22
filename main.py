@@ -9445,6 +9445,39 @@ def admin_freeze_deletion_account(
     }
 
 
+@app.post("/admin/account-deletion-requests/{ticket_id}/erase-local")
+def admin_execute_local_erasure(
+    ticket_id: int,
+    payload: dict,
+    admin_user: User = Depends(require_permission("config:manage")),
+    db: Session = Depends(get_db),
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from account_deletion_execution import execute_local_erasure
+
+    if APP_ENV != "test" or os.environ.get("ACCOUNT_DELETION_ERASURE_ENABLED") != "1":
+        raise HTTPException(503, "Local account erasure is disabled")
+    reviewed = payload.get("reviewed_counts")
+    if (
+        set(payload) != {"confirm", "reviewed_counts"}
+        or payload.get("confirm") is not True
+        or not isinstance(reviewed, dict)
+        or any(type(v) is not int or v < 0 for v in reviewed.values())
+    ):
+        raise HTTPException(422, "Explicit reviewed erasure approval required")
+    try:
+        result = execute_local_erasure(db, ticket_id, admin_user.id, reviewed)
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    except (RuntimeError, SQLAlchemyError):
+        db.rollback()
+        raise HTTPException(503, "Local erasure rolled back") from None
+    return result
+
+
 @app.get("/admin/orders", response_model=list[OrderSnapshotOut])
 def admin_list_orders(
     status_filter: str | None = Query(default=None, alias="status"),

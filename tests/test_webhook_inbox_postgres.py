@@ -313,3 +313,23 @@ def test_account_deletion_migrations_postgres(inbox_postgres):
             )
             assert conn.execute(text("SELECT id FROM users")).scalar_one() == 1
             assert "razorpay_inbox_events" in inspect(conn).get_table_names()
+            receipt = load("0046_deletion_receipt")
+            receipt.upgrade()
+            receipt.downgrade()
+            receipt.upgrade()
+            conn.execute(
+                text(
+                    "INSERT INTO account_erasure_receipts VALUES ('synthetic-receipt', 1, '{}'::json, CURRENT_TIMESTAMP, true)"
+                )
+            )
+            with pytest.raises(RuntimeError, match="Preserve recorded"):
+                receipt.downgrade()
+            assert (
+                conn.execute(text("SELECT COUNT(*) FROM account_erasure_receipts")).scalar_one()
+                == 1
+            )
+            conn.execute(
+                text("DELETE FROM account_erasure_receipts WHERE id = 'synthetic-receipt'")
+            )
+            receipt.downgrade()
+            assert "account_erasure_receipts" not in inspect(conn).get_table_names()

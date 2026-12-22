@@ -36,6 +36,16 @@ class User(Base):
     deletion_frozen_at = Column(DateTime, nullable=True)
 
 
+class AccountErasureReceipt(Base):
+    __tablename__ = "account_erasure_receipts"
+
+    id = Column(String(32), primary_key=True)
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    deleted_counts = Column(JSON, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utc_now)
+    external_cleanup_pending = Column(Boolean, nullable=False, default=True)
+
+
 class UserAddress(Base):
     __tablename__ = "user_addresses"
 

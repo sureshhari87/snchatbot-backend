@@ -26,7 +26,8 @@ def test_new_migration_is_the_only_head():
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0045_deletion_freeze"]
+    assert scripts.get_heads() == ["0046_deletion_receipt"]
+    assert scripts.get_revision("0046_deletion_receipt").down_revision == "0045_deletion_freeze"
     assert (
         scripts.get_revision("0045_deletion_freeze").down_revision == "0044_deletion_confirmation"
     )
