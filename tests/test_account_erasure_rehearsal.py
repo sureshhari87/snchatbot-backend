@@ -11,9 +11,11 @@ from account_deletion_inventory import inventory_account
 from models import (
     ChatMessage,
     ChatSession,
+    ComplaintTicket,
     OrderSnapshot,
     PhoneAuthIdentity,
     PhoneOtpChallenge,
+    RefreshToken,
     User,
 )
 
@@ -40,7 +42,7 @@ ERASE_ORDER = (
 )
 
 
-def rehearse_erasure(connection, user_id):
+def synthetic_tables(connection, user_id):
     if (
         os.environ.get("APP_ENV") != "test"
         or os.environ.get("TESTING") != "1"
@@ -62,10 +64,70 @@ def rehearse_erasure(connection, user_id):
         or not account.email.endswith("@example.invalid")
     ):
         raise ValueError("Only explicitly synthetic customer accounts are permitted")
+    return tables
 
+
+def confirmed_rehearsal_counts(connection, user_id, ticket_id):
+    tables = synthetic_tables(connection, user_id)
+    tickets = tables["complaint_tickets"]
+    ticket = connection.execute(
+        select(tickets).where(
+            tickets.c.id == ticket_id,
+            tickets.c.user_id == user_id,
+            tickets.c.category == "account_deletion",
+        )
+    ).first()
+    if (
+        ticket is None
+        or ticket.status != "deletion_confirmed"
+        or ticket.deletion_confirmed_at is None
+        or ticket.deletion_auth_at is None
+    ):
+        raise ValueError("Confirmed customer request required")
+    counts = inventory_account(connection, user_id)["associated_row_counts"]
+    permitted = {*ERASE_ORDER, "complaint_tickets"}
+    if counts.get("complaint_tickets") != 1 or any(
+        count for name, count in counts.items() if name not in permitted
+    ):
+        raise ValueError("Financial, shared, or unclassified records require review")
+    return counts
+
+
+def rehearse_freeze(db, user_id, ticket_id):
+    with db.begin_nested():
+        counts = confirmed_rehearsal_counts(db.connection(), user_id, ticket_id)
+        user = db.get(User, user_id)
+        if user.deletion_frozen_at is None:
+            user.deletion_frozen_at = main.utc_now()
+        main.revoke_user_refresh_tokens(db, user_id, "account_deletion_rehearsal")
+        db.flush()
+        return counts
+
+
+def rehearse_erasure(connection, user_id, *, ticket_id=None, expected_counts=None):
+    tables = synthetic_tables(connection, user_id)
+    users = tables["users"]
+    names = ERASE_ORDER
     with connection.begin_nested():
-        counts = inventory_account(connection, user_id)["associated_row_counts"]
-        if any(count for name, count in counts.items() if name not in ERASE_ORDER):
+        if ticket_id is None:
+            counts = inventory_account(connection, user_id)["associated_row_counts"]
+        else:
+            counts = confirmed_rehearsal_counts(connection, user_id, ticket_id)
+            frozen = connection.execute(
+                select(users.c.deletion_frozen_at).where(users.c.id == user_id)
+            ).scalar_one()
+            if frozen is None or expected_counts is None or expected_counts != counts:
+                raise ValueError("Freeze and unchanged reviewed inventory required")
+            tokens = tables["refresh_tokens"]
+            active = connection.execute(
+                select(func.count())
+                .select_from(tokens)
+                .where(tokens.c.user_id == user_id, tokens.c.is_revoked == False)
+            ).scalar_one()
+            if active:
+                raise ValueError("Revoke all sessions before erasure")
+            names = (*ERASE_ORDER[:-1], "complaint_tickets", "users")
+        if any(count for name, count in counts.items() if name not in names):
             raise ValueError("Financial, shared, or unclassified linked records require review")
         sessions = tables["chat_sessions"]
         owned_sessions = select(sessions.c.session_id).where(
@@ -74,10 +136,12 @@ def rehearse_erasure(connection, user_id):
         identities = tables["phone_auth_identities"]
         owned_hashes = select(identities.c.phone_hash).where(identities.c.user_id == user_id)
         plan = []
-        for name in ERASE_ORDER:
+        for name in names:
             table = tables[name]
             if name == "users":
                 where = table.c.id == user_id
+            elif name == "complaint_tickets":
+                where = and_(table.c.id == ticket_id, table.c.user_id == user_id)
             elif name == "phone_otp_challenges":
                 where = table.c.phone_hash.in_(owned_hashes)
             elif name == "chat_messages":
@@ -223,3 +287,85 @@ def test_financial_history_blocks_erasure(db):
 def test_nonsynthetic_account_refused(db, verified_user):
     with pytest.raises(ValueError, match="synthetic"):
         rehearse_erasure(db.connection(), verified_user.id)
+
+
+def make_confirmed_ticket(client, user):
+    original = login(client, user.email)
+    auth = {"Authorization": "Bearer " + original["access_token"]}
+    ticket = client.post(
+        "/complaints",
+        headers=auth,
+        json={
+            "category": "account_deletion",
+            "message": "Synthetic rehearsal",
+            "priority": "high",
+        },
+    ).json()
+    fresh = login(client, user.email)
+    result = client.post(
+        f"/account-deletion-requests/{ticket['id']}/confirm",
+        headers={"Authorization": "Bearer " + fresh["access_token"]},
+        json={"confirm": True},
+    )
+    assert result.status_code == 200
+    return ticket["id"], original, fresh
+
+
+def test_confirm_freeze_revoke_then_erase(client, db):
+    target = synthetic_user(db, "complete")
+    other = synthetic_user(db, "preserve")
+    user_id, other_id = target.id, other.id
+    ticket_id, original, fresh = make_confirmed_ticket(client, target)
+    with pytest.raises(ValueError, match="Freeze"):
+        rehearse_erasure(db.connection(), user_id, ticket_id=ticket_id)
+    reviewed = rehearse_freeze(db, user_id, ticket_id)
+    db.commit()
+    assert db.query(RefreshToken).filter_by(user_id=user_id, is_revoked=False).count() == 0
+    for tokens in (original, fresh):
+        assert (
+            client.get(
+                "/me", headers={"Authorization": "Bearer " + tokens["access_token"]}
+            ).status_code
+            == 401
+        )
+    result = rehearse_erasure(
+        db.connection(), user_id, ticket_id=ticket_id, expected_counts=reviewed
+    )
+    db.commit()
+    db.expunge_all()
+    assert result["users"] == result["complaint_tickets"] == 1
+    assert db.get(User, user_id) is None
+    assert db.get(ComplaintTicket, ticket_id) is None
+    assert db.get(User, other_id) is not None
+
+
+def test_confirmed_financial_history_prevents_freeze(client, db):
+    target = synthetic_user(db, "financial-hold")
+    ticket_id, _, _ = make_confirmed_ticket(client, target)
+    db.add(
+        OrderSnapshot(
+            user_id=target.id,
+            order_reference="order_synthetic_hold",
+            total=100,
+            currency="INR",
+            status="placed",
+        )
+    )
+    db.commit()
+    with pytest.raises(ValueError, match="Financial"):
+        rehearse_freeze(db, target.id, ticket_id)
+    assert target.deletion_frozen_at is None
+    assert db.query(OrderSnapshot).count() == 1
+
+
+def test_changed_inventory_after_freeze_refuses_erasure(client, db):
+    target = synthetic_user(db, "inventory-drift")
+    ticket_id, _, _ = make_confirmed_ticket(client, target)
+    counts = rehearse_freeze(db, target.id, ticket_id)
+    db.commit()
+    db.add(ChatSession(session_id="new-synthetic-chat", user_id=str(target.id)))
+    db.commit()
+    with pytest.raises(ValueError, match="unchanged"):
+        rehearse_erasure(db.connection(), target.id, ticket_id=ticket_id, expected_counts=counts)
+    assert db.get(User, target.id) is not None
+    assert db.query(ChatSession).count() == 1
