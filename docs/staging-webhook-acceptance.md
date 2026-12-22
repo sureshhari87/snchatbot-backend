@@ -173,4 +173,9 @@ continuous monitoring, or installed-service retry policy.
   logout/revocation, cart/delivery quote and TEST checkout error/success states.
   Reload alone does not prove token renewal.
 
+The [Flutter staging handoff](flutter-staging-acceptance-handoff.md) starts with a
+current-checkout target audit and offline tests on the Flutter computer. It does
+not authorize production connections, staging mutations, paid provider actions or
+new payments; on-device actions need a separately approved scope.
+
 These are release gates, not a claim that existing unit-tested features are absent.
