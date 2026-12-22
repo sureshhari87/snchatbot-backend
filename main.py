@@ -1691,6 +1691,9 @@ def firebase_username_for_email(db: Session, email: str, firebase_uid: str) -> s
 def issue_token_pair(
     db: Session, user: User, request: Request, *, fresh_auth: bool = False
 ) -> TokenResponse:
+    user = db.query(User).filter(User.id == user.id).with_for_update().populate_existing().first()
+    if user is None or user.deletion_frozen_at is not None:
+        raise HTTPException(403, "Account unavailable; contact customer support")
     refresh_token, token_jti, family_id = build_refresh_token_for_user(user.email)
     claims = {"sub": user.email, "uid": user.id, "sid": family_id}
     if fresh_auth:
@@ -2003,8 +2006,16 @@ def phone_user_for_number(db: Session, phone: str) -> tuple[User, bool]:
         db.query(PhoneAuthIdentity).filter(PhoneAuthIdentity.phone_hash == phone_hash).first()
     )
     if identity:
-        user = db.query(User).filter(User.id == identity.user_id).first()
+        user = (
+            db.query(User)
+            .filter(User.id == identity.user_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
         if user:
+            if user.deletion_frozen_at is not None:
+                raise HTTPException(403, "Account unavailable; contact customer support")
             identity.last_login_at = utc_now()
             identity.updated_at = utc_now()
             if not user.is_verified:
@@ -2012,7 +2023,9 @@ def phone_user_for_number(db: Session, phone: str) -> tuple[User, bool]:
             return user, False
 
     email = phone_email_for_number(phone)
-    user = db.query(User).filter(User.email == email).first()
+    user = db.query(User).filter(User.email == email).with_for_update().populate_existing().first()
+    if user is not None and user.deletion_frozen_at is not None:
+        raise HTTPException(403, "Account unavailable; contact customer support")
     created = False
     if user is None:
         user = User(
@@ -2450,8 +2463,10 @@ def verify_email_token(
     if row.expires_at < utc_now():
         raise HTTPException(status_code=400, detail="Invalid or expired verification token")
 
-    user = db.query(User).filter(User.id == row.user_id).first()
-    if not user:
+    user = (
+        db.query(User).filter(User.id == row.user_id).with_for_update().populate_existing().first()
+    )
+    if not user or user.deletion_frozen_at is not None:
         raise HTTPException(status_code=400, detail="Invalid verification request")
 
     user.is_verified = True
@@ -2482,8 +2497,14 @@ def reset_password_with_token(
     if reset_row.expires_at < utc_now():
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
 
-    user = db.query(User).filter(User.id == reset_row.user_id).first()
-    if not user:
+    user = (
+        db.query(User)
+        .filter(User.id == reset_row.user_id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if not user or user.deletion_frozen_at is not None:
         raise HTTPException(status_code=400, detail="Invalid reset request")
 
     user.hashed_password = hash_password(new_password)
@@ -2523,7 +2544,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception from None
 
     user = db.query(User).filter(User.id == uid, User.email == email).first()
-    if user is None:
+    if user is None or user.deletion_frozen_at is not None:
         raise credentials_exception
     active_session = (
         db.query(RefreshToken.id)
@@ -7397,7 +7418,13 @@ def login(
             detail="Too many failed login attempts. Try again later.",
         )
 
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = (
+        db.query(User)
+        .filter(User.email == form_data.username)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
 
     if not user or not verify_password(form_data.password, user.hashed_password):
         record_login_failure(form_data.username, request)
@@ -7410,6 +7437,9 @@ def login(
             reason="invalid_credentials",
         )
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    if user.deletion_frozen_at is not None:
+        raise HTTPException(403, "Account unavailable; contact customer support")
 
     if not user.is_verified:
         log_event(
@@ -7463,9 +7493,19 @@ def firebase_auth(
 
     email = firebase_email_for_identity(firebase_payload)
     firebase_uid = str(firebase_payload["sub"])
-    user = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+    user = (
+        db.query(User)
+        .filter(User.firebase_uid == firebase_uid)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
     if user is None:
-        user = db.query(User).filter(User.email == email).first()
+        user = (
+            db.query(User).filter(User.email == email).with_for_update().populate_existing().first()
+        )
+    if user is not None and user.deletion_frozen_at is not None:
+        raise HTTPException(403, "Account unavailable; contact customer support")
     created = False
 
     if user is None:
@@ -7663,9 +7703,10 @@ def refresh_token_endpoint(
         log_event("auth.refresh_failed", request, reason="jwt_decode_error")
         raise credentials_exception from None
 
-    if push_devices.enabled():
-        # Same owner-first lock order as registration and logout.
-        db.query(User).filter(User.email == email).with_for_update().first()
+    # Account freeze, refresh, registration and logout use owner-first locking.
+    owner = db.query(User).filter(User.email == email).with_for_update().populate_existing().first()
+    if owner is not None and owner.deletion_frozen_at is not None:
+        raise credentials_exception
     stored_token = (
         db.query(RefreshToken)
         .filter(RefreshToken.token == req.refresh_token)
@@ -10814,7 +10855,7 @@ def forgot_password(request: Request, req: ForgotPasswordRequest, db: Session = 
         message="If that email is registered, password reset instructions have been generated."
     )
 
-    if not user:
+    if not user or user.deletion_frozen_at is not None:
         return generic_response
 
     raw_token = generate_password_reset_token()
@@ -10903,7 +10944,7 @@ def resend_verification(
     )
 
     user = db.query(User).filter(User.email == req.email).first()
-    if not user or user.is_verified:
+    if not user or user.is_verified or user.deletion_frozen_at is not None:
         return generic_response
 
     latest_token = latest_verification_token(db, user.id)

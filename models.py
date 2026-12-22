@@ -33,6 +33,7 @@ class User(Base):
     is_admin = Column(Boolean, nullable=False, default=False)
     firebase_uid = Column(String, unique=True, nullable=True, index=True)
     auth_provider = Column(String, nullable=True)
+    deletion_frozen_at = Column(DateTime, nullable=True)
 
 
 class UserAddress(Base):
