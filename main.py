@@ -9347,6 +9347,104 @@ def admin_account_deletion_retention_plan(
         raise HTTPException(409, "Customer account requires manual review") from None
 
 
+@app.post("/admin/account-deletion-requests/{ticket_id}/freeze")
+def admin_freeze_deletion_account(
+    ticket_id: int,
+    payload: dict,
+    request: Request,
+    admin_user: User = Depends(require_permission("config:manage")),
+    db: Session = Depends(get_db),
+):
+    from account_deletion_inventory import inventory_account
+
+    if (
+        APP_ENV not in {"test", "staging"}
+        or os.environ.get("ACCOUNT_DELETION_FREEZE_ENABLED") != "1"
+    ):
+        raise HTTPException(503, "Account deletion freeze is disabled")
+    if not admin_user.is_admin:
+        raise HTTPException(403, "Administrator required")
+    reviewed = payload.get("reviewed_counts")
+    if (
+        set(payload) != {"confirm", "reviewed_counts"}
+        or payload.get("confirm") is not True
+        or not isinstance(reviewed, dict)
+        or any(type(v) is not int or v < 0 for v in reviewed.values())
+    ):
+        raise HTTPException(422, "Explicit freeze approval and reviewed inventory required")
+    owner_id = (
+        db.query(ComplaintTicket.user_id)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .scalar()
+    )
+    if owner_id is None:
+        raise HTTPException(404, "Deletion request not found")
+    owner = db.query(User).filter(User.id == owner_id).with_for_update().first()
+    ticket = (
+        db.query(ComplaintTicket)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            ComplaintTicket.user_id == owner_id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .with_for_update()
+        .first()
+    )
+    if (
+        owner is None
+        or owner.is_admin
+        or not owner.username.startswith("deletion_rehearsal_")
+        or not owner.email.endswith("@example.invalid")
+    ):
+        raise HTTPException(409, "Only synthetic customer accounts are supported")
+    if ticket is None or not deletion_is_confirmed(ticket):
+        raise HTTPException(409, "Customer confirmation required")
+    if owner.deletion_frozen_at is not None:
+        raise HTTPException(409, "Account already frozen; re-inventory before continuing")
+    counts = inventory_account(db.connection(), owner_id)["associated_row_counts"]
+    allowed = {
+        "users",
+        "complaint_tickets",
+        "refresh_tokens",
+        "password_reset_tokens",
+        "email_verification_tokens",
+        "phone_auth_identities",
+        "phone_otp_challenges",
+        "push_devices",
+        "customer_contact_challenges",
+        "commerce_cart_items",
+        "wishlist_items",
+        "save_for_later_items",
+        "recently_viewed_products",
+        "notification_settings",
+        "user_addresses",
+        "customer_profiles",
+        "chat_sessions",
+        "chat_messages",
+        "chat_response_analytics",
+        "response_feedback",
+    }
+    if counts != reviewed:
+        raise HTTPException(409, "Inventory changed; review again")
+    if counts.get("complaint_tickets") != 1 or any(
+        n for k, n in counts.items() if k not in allowed
+    ):
+        raise HTTPException(409, "Financial, shared or unclassified records require review")
+    owner.deletion_frozen_at = utc_now()
+    revoked = revoke_user_refresh_tokens(db, owner_id, "account_deletion_review")
+    db.commit()
+    log_admin_action(request, admin_user, "freeze", "account_deletion", ticket_id)
+    return {
+        "id": ticket_id,
+        "frozen": True,
+        "revoked_sessions": revoked,
+        "erasure_completed": False,
+    }
+
+
 @app.get("/admin/orders", response_model=list[OrderSnapshotOut])
 def admin_list_orders(
     status_filter: str | None = Query(default=None, alias="status"),
