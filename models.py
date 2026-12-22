@@ -480,6 +480,10 @@ class ComplaintTicket(Base):
     status = Column(String, nullable=False, default="open")
     created_at = Column(DateTime, default=utc_now, nullable=False)
 
+    deletion_requested_at = Column(DateTime, nullable=True)
+    deletion_auth_at = Column(DateTime, nullable=True)
+    deletion_confirmed_at = Column(DateTime, nullable=True)
+
 
 class OrderSupportRequest(Base):
     __tablename__ = "order_support_requests"

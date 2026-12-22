@@ -1688,9 +1688,14 @@ def firebase_username_for_email(db: Session, email: str, firebase_uid: str) -> s
     return f"firebase_user_{secrets.token_hex(8)}"
 
 
-def issue_token_pair(db: Session, user: User, request: Request) -> TokenResponse:
+def issue_token_pair(
+    db: Session, user: User, request: Request, *, fresh_auth: bool = False
+) -> TokenResponse:
     refresh_token, token_jti, family_id = build_refresh_token_for_user(user.email)
-    access_token = create_access_token({"sub": user.email, "uid": user.id, "sid": family_id})
+    claims = {"sub": user.email, "uid": user.id, "sid": family_id}
+    if fresh_auth:
+        claims["reauth_at_ms"] = time.time_ns() // 1_000_000
+    access_token = create_access_token(claims)
     store_refresh_token(db, user.id, refresh_token, token_jti, family_id, request)
     db.commit()
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)
@@ -7419,7 +7424,14 @@ def login(
     clear_login_failures(form_data.username, request)
 
     refresh_token, token_jti, family_id = build_refresh_token_for_user(user.email)
-    access_token = create_access_token({"sub": user.email, "uid": user.id, "sid": family_id})
+    access_token = create_access_token(
+        {
+            "sub": user.email,
+            "uid": user.id,
+            "sid": family_id,
+            "reauth_at_ms": time.time_ns() // 1_000_000,
+        }
+    )
     store_refresh_token(db, user.id, refresh_token, token_jti, family_id, request)
     db.commit()
     log_event("auth.login_success", request, user_id=user.id, email=user.email, success=True)
@@ -7619,7 +7631,7 @@ def verify_phone_otp(
     challenge.verified_user_agent = client_user_agent(request)
     challenge.updated_at = utc_now()
     user, created = phone_user_for_number(db, phone)
-    token_response = issue_token_pair(db, user, request)
+    token_response = issue_token_pair(db, user, request, fresh_auth=True)
     log_event(
         "auth.otp_login_success",
         request,
@@ -9103,6 +9115,86 @@ def admin_update_complaint(
     return complaint
 
 
+def deletion_is_confirmed(ticket):
+    return (
+        ticket.status == "deletion_confirmed"
+        and ticket.deletion_confirmed_at is not None
+        and ticket.deletion_auth_at is not None
+    )
+
+
+@app.post("/account-deletion-requests/{ticket_id}/confirm")
+def confirm_account_deletion_request(
+    ticket_id: int,
+    payload: dict,
+    current_user: User = Depends(get_current_user),
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+):
+    if set(payload) != {"confirm"} or payload.get("confirm") is not True:
+        raise HTTPException(422, "Explicit account deletion confirmation required")
+    owner = db.query(User).filter(User.id == current_user.id).with_for_update().first()
+    if owner is None or owner.is_admin:
+        raise HTTPException(403, "Customer account required")
+    ticket = (
+        db.query(ComplaintTicket)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            ComplaintTicket.user_id == owner.id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .with_for_update()
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(404, "Deletion request not found")
+    if deletion_is_confirmed(ticket):
+        return {
+            "id": ticket.id,
+            "status": ticket.status,
+            "confirmed_at": ticket.deletion_confirmed_at,
+            "erasure_completed": False,
+        }
+    if ticket.status not in {"deletion_requested", "deletion_under_review"}:
+        raise HTTPException(409, "Submit the deletion request first")
+    try:
+        claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except JWTError:
+        raise HTTPException(401, "Sign in again") from None
+    fresh_ms = claims.get("reauth_at_ms")
+    now_ms = time.time_ns() // 1_000_000
+    if type(fresh_ms) is not int or not now_ms - 300_000 <= fresh_ms <= now_ms:
+        raise HTTPException(409, "Sign in again using password or phone OTP")
+    authenticated = datetime.fromtimestamp(fresh_ms / 1000, tz=timezone.utc)
+    requested = ticket.deletion_requested_at or ticket.created_at
+    requested = requested.replace(tzinfo=timezone.utc) if requested.tzinfo is None else requested
+    if authenticated <= requested:
+        raise HTTPException(409, "Sign in again after submitting the deletion request")
+    active = (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.user_id == owner.id,
+            RefreshToken.family_id == claims.get("sid"),
+            RefreshToken.is_revoked == False,
+            RefreshToken.expires_at > utc_now(),
+        )
+        .with_for_update()
+        .first()
+    )
+    if active is None:
+        raise HTTPException(401, "Sign in again")
+    ticket.deletion_auth_at = authenticated.replace(tzinfo=None)
+    ticket.deletion_confirmed_at = utc_now()
+    ticket.status = "deletion_confirmed"
+    db.commit()
+    return {
+        "id": ticket.id,
+        "status": ticket.status,
+        "confirmed_at": ticket.deletion_confirmed_at,
+        "erasure_completed": False,
+    }
+
+
 @app.get("/admin/account-deletion-requests")
 def admin_account_deletion_requests(
     limit: int = Query(default=100, ge=1, le=500),
@@ -9122,8 +9214,10 @@ def admin_account_deletion_requests(
             "user_id": ticket.user_id,
             "status": ticket.status
             if ticket.status in {"deletion_requested", "deletion_under_review"}
+            or deletion_is_confirmed(ticket)
             else "legacy_needs_review",
             "created_at": ticket.created_at,
+            "confirmed_at": ticket.deletion_confirmed_at if deletion_is_confirmed(ticket) else None,
         }
         for ticket in tickets
     ]
@@ -9150,7 +9244,10 @@ def admin_begin_account_deletion_review(
     owner = db.query(User).filter(User.id == ticket.user_id).first()
     if owner is None or owner.is_admin:
         raise HTTPException(409, "Customer account requires manual review")
-    ticket.status = "deletion_under_review"
+    if not deletion_is_confirmed(ticket):
+        ticket.status = "deletion_under_review"
+        ticket.deletion_auth_at = None
+        ticket.deletion_confirmed_at = None
     db.commit()
     log_admin_action(request, admin_user, "begin_review", "account_deletion", ticket_id)
     return {"id": ticket.id, "status": ticket.status, "erasure_completed": False}
@@ -9174,7 +9271,7 @@ def admin_account_deletion_inventory(
     )
     if ticket is None:
         raise HTTPException(404, "Deletion request not found")
-    if ticket.status != "deletion_under_review":
+    if ticket.status != "deletion_under_review" and not deletion_is_confirmed(ticket):
         raise HTTPException(409, "Start the dedicated deletion review first")
     try:
         return inventory_account(db.connection(), ticket.user_id)
@@ -9650,8 +9747,14 @@ def create_complaint_ticket(
         )
         if existing is not None:
             # A legacy closed ticket is not evidence that erasure happened.
-            if existing.status not in {"deletion_requested", "deletion_under_review"}:
+            if existing.status not in {
+                "deletion_requested",
+                "deletion_under_review",
+            } and not deletion_is_confirmed(existing):
                 existing.status = "deletion_requested"
+                existing.deletion_requested_at = utc_now()
+                existing.deletion_auth_at = None
+                existing.deletion_confirmed_at = None
                 db.commit()
                 db.refresh(existing)
             return existing
@@ -9662,6 +9765,7 @@ def create_complaint_ticket(
             priority="high",
             message=payload.message,
             status="deletion_requested",
+            deletion_requested_at=utc_now(),
         )
         db.add(complaint)
         db.commit()
