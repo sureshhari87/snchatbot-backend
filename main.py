@@ -9279,6 +9279,33 @@ def admin_account_deletion_inventory(
         raise HTTPException(409, "Customer account requires manual review") from None
 
 
+@app.get("/admin/account-deletion-requests/{ticket_id}/retention-plan")
+def admin_account_deletion_retention_plan(
+    ticket_id: int,
+    admin_user: User = Depends(require_permission("support:manage")),
+    db: Session = Depends(get_db),
+):
+    from account_deletion_inventory import inventory_account
+    from account_deletion_retention import retention_plan
+
+    ticket = (
+        db.query(ComplaintTicket)
+        .filter(
+            ComplaintTicket.id == ticket_id,
+            func.lower(func.trim(ComplaintTicket.category)) == "account_deletion",
+        )
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(404, "Deletion request not found")
+    if not deletion_is_confirmed(ticket):
+        raise HTTPException(409, "Customer confirmation required")
+    try:
+        return retention_plan(inventory_account(db.connection(), ticket.user_id))
+    except ValueError:
+        raise HTTPException(409, "Customer account requires manual review") from None
+
+
 @app.get("/admin/orders", response_model=list[OrderSnapshotOut])
 def admin_list_orders(
     status_filter: str | None = Query(default=None, alias="status"),
