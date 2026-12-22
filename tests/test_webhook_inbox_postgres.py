@@ -244,3 +244,72 @@ def test_postgres_receipts_and_nonempty_migration_are_preserved(inbox_postgres):
         with pytest.raises(RuntimeError, match="Refusing"):
             module.downgrade()
         assert db.get(Job, identity).state == "pending"
+
+
+def test_account_deletion_migrations_postgres(inbox_postgres):
+    import importlib.util
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect
+
+    def load(revision):
+        path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / (revision + ".py")
+        spec = importlib.util.spec_from_file_location(revision, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    confirm = load("0044_deletion_confirmation")
+    freeze = load("0045_deletion_freeze")
+    with inbox_postgres.begin() as db:
+        conn = db.connection()
+        conn.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE complaint_tickets (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), status TEXT)"
+            )
+        )
+        conn.execute(text("INSERT INTO users VALUES (1)"))
+        conn.execute(text("INSERT INTO complaint_tickets VALUES (1, 1, 'deletion_requested')"))
+        with Operations.context(MigrationContext.configure(conn)):
+            confirm.upgrade()
+            freeze.upgrade()
+            assert conn.execute(text("SELECT deletion_frozen_at FROM users")).scalar_one() is None
+            assert (
+                conn.execute(
+                    text("SELECT deletion_confirmed_at FROM complaint_tickets")
+                ).scalar_one()
+                is None
+            )
+            freeze.downgrade()
+            confirm.downgrade()
+            confirm.upgrade()
+            freeze.upgrade()
+            conn.execute(
+                text("UPDATE complaint_tickets SET deletion_confirmed_at = CURRENT_TIMESTAMP")
+            )
+            conn.execute(text("UPDATE users SET deletion_frozen_at = CURRENT_TIMESTAMP"))
+            with pytest.raises(RuntimeError, match="Do not reactivate"):
+                freeze.downgrade()
+            assert (
+                conn.execute(text("SELECT deletion_frozen_at FROM users")).scalar_one() is not None
+            )
+            conn.execute(text("UPDATE users SET deletion_frozen_at = NULL"))
+            freeze.downgrade()
+            with pytest.raises(RuntimeError, match="Preserve recorded"):
+                confirm.downgrade()
+            assert (
+                conn.execute(
+                    text("SELECT deletion_confirmed_at FROM complaint_tickets")
+                ).scalar_one()
+                is not None
+            )
+            conn.execute(text("UPDATE complaint_tickets SET deletion_confirmed_at = NULL"))
+            confirm.downgrade()
+            assert (
+                conn.execute(text("SELECT status FROM complaint_tickets")).scalar_one()
+                == "deletion_requested"
+            )
+            assert conn.execute(text("SELECT id FROM users")).scalar_one() == 1
+            assert "razorpay_inbox_events" in inspect(conn).get_table_names()
