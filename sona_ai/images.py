@@ -21,7 +21,7 @@ def compact_concept_image(encoded: str) -> str:
             raise ValueError("Image input exceeds limit")
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(raw)) as source:
+            with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as source:
                 if (
                     source.format not in {"JPEG", "PNG", "WEBP"}
                     or getattr(source, "n_frames", 1) != 1
