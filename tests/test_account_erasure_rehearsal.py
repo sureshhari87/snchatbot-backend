@@ -301,13 +301,19 @@ def make_confirmed_ticket(client, user):
             "priority": "high",
         },
     ).json()
+    # Ensure the signed millisecond timestamp is strictly after the request.
+    request_finished_ms = main.time.time_ns() // 1_000_000
+    deadline = main.time.monotonic() + 2
+    while main.time.time_ns() // 1_000_000 <= request_finished_ms:
+        assert main.time.monotonic() < deadline, "Clock did not advance"
+        main.time.sleep(0.002)
     fresh = login(client, user.email)
     result = client.post(
         f"/account-deletion-requests/{ticket['id']}/confirm",
         headers={"Authorization": "Bearer " + fresh["access_token"]},
         json={"confirm": True},
     )
-    assert result.status_code == 200
+    assert result.status_code == 200, result.text
     return ticket["id"], original, fresh
 
 
