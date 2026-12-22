@@ -25,7 +25,12 @@ def migration():
 def test_new_migration_is_the_only_head():
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["0043_webhook_inbox"]
+    scripts = ScriptDirectory.from_config(config)
+    assert scripts.get_heads() == ["0045_deletion_freeze"]
+    assert (
+        scripts.get_revision("0045_deletion_freeze").down_revision == "0044_deletion_confirmation"
+    )
+    assert scripts.get_revision("0044_deletion_confirmation").down_revision == "0043_webhook_inbox"
 
 
 def test_migration_upgrade_guard_and_empty_downgrade(tmp_path):
