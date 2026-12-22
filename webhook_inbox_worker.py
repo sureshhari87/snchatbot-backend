@@ -3,6 +3,7 @@
 import json
 import logging
 import random
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -75,9 +76,13 @@ def heartbeat(factory, settings, worker_id, now=None):
         db.commit()
 
 
-def claim_one(factory, settings, now=None, *, allow_sqlite=False):
+def claim_one(factory, settings, now=None, *, allow_sqlite=False, event_id=None):
     if not settings.enabled or not settings.worker_enabled:
         return None
+    if event_id is not None and (
+        not isinstance(event_id, str) or not re.fullmatch(r"[0-9a-f]{32}", event_id)
+    ):
+        raise ValueError("Invalid inbox receipt identity")
     now = now or utc_now()
     with factory() as db:
         dialect = db.get_bind().dialect.name
@@ -90,7 +95,11 @@ def claim_one(factory, settings, now=None, *, allow_sqlite=False):
         row = db.scalar(
             select(WebhookInboxJob)
             .join(WebhookInboxEvent)
-            .where(WebhookInboxEvent.scope == settings.scope, due)
+            .where(
+                WebhookInboxEvent.scope == settings.scope,
+                due,
+                True if event_id is None else WebhookInboxJob.event_id == event_id,
+            )
             .order_by(WebhookInboxJob.due_at, WebhookInboxJob.event_id)
             .with_for_update(skip_locked=True, of=WebhookInboxJob)
             .limit(1)
@@ -195,6 +204,6 @@ def process_claim(factory, settings, claim, handler, now=None, *, after_business
         return state
 
 
-def run_one(factory, settings, handler, now=None, *, allow_sqlite=False):
-    claim = claim_one(factory, settings, now, allow_sqlite=allow_sqlite)
+def run_one(factory, settings, handler, now=None, *, allow_sqlite=False, event_id=None):
+    claim = claim_one(factory, settings, now, allow_sqlite=allow_sqlite, event_id=event_id)
     return process_claim(factory, settings, claim, handler, now) if claim else "idle"

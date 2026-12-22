@@ -3,11 +3,18 @@
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlparse
+
+
+def receipt_id(value):
+    if not re.fullmatch(r"[0-9a-f]{32}", value):
+        raise argparse.ArgumentTypeError("Use the internal 32-character inbox receipt ID")
+    return value
 
 
 def staging_target(source):
@@ -62,6 +69,9 @@ def main(argv=None):
         help="Read-only staging identity/schema check; no worker or payment-provider access",
     )
     parser.add_argument("--once", action="store_true", help="Process at most one event and exit")
+    parser.add_argument(
+        "--inbox-id", type=receipt_id, help="Internal receipt ID approved for this staging test"
+    )
     args = parser.parse_args(argv)
     if not args.run and not args.check:
         print("Worker not started. No database or provider access performed.")
@@ -75,6 +85,9 @@ def main(argv=None):
         or os.getenv("RAZORPAY_WEBHOOK_WORKER_ENABLED") != "1"
     ):
         print("Worker stopped: both explicit enable settings are required.")
+        return 2
+    if args.run and (not args.once or not args.inbox_id):
+        print("Staging processing requires --once and one explicit --inbox-id. No worker started.")
         return 2
     try:
         sys.path.insert(0, str(repo))
@@ -118,8 +131,15 @@ def main(argv=None):
         worker_id = uuid.uuid4().hex
         while True:
             heartbeat(SessionLocal, settings, worker_id)
-            result = run_one(SessionLocal, settings, backend.apply_razorpay_webhook)
-            print(json.dumps({"event": "webhook_worker.cycle", "status": result}), flush=True)
+            result = run_one(
+                SessionLocal, settings, backend.apply_razorpay_webhook, event_id=args.inbox_id
+            )
+            print(
+                json.dumps(
+                    {"event": "webhook_worker.cycle", "status": result, "inbox_id": args.inbox_id}
+                ),
+                flush=True,
+            )
             if args.once:
                 return 0
             if result == "idle":
