@@ -99,7 +99,6 @@ def test_real_0041_to_0042_upgrade_and_empty_rollback(local_postgres, tmp_path):
     from uuid import uuid4
 
     from sqlalchemy import create_engine, inspect
-    from sqlalchemy.orm import Session
 
     root = Path(__file__).parents[1]
     base = local_postgres.kw["bind"].url
@@ -136,15 +135,21 @@ def test_real_0041_to_0042_upgrade_and_empty_rollback(local_postgres, tmp_path):
             assert result.returncode == 0, "Local migration failed; inspect synthetic test logs"
 
         migrate("upgrade", "0041_customer_profiles")
-        with Session(engine) as db:
-            user = User(
-                username="b2c-preservation",
-                email="preserved@example.invalid",
-                hashed_password="unused",
-                is_admin=True,
+        # Seed the actual historical schema, not today's User mapper.
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (username, email, hashed_password, is_verified, is_admin) "
+                    "VALUES (:username, :email, :hashed_password, :is_verified, :is_admin)"
+                ),
+                {
+                    "username": "b2c-preservation",
+                    "email": "preserved@example.invalid",
+                    "hashed_password": "unused",
+                    "is_verified": False,
+                    "is_admin": True,
+                },
             )
-            db.add(user)
-            db.commit()
         with engine.connect() as connection:
             tables = inspect(connection).get_table_names()
             before = {

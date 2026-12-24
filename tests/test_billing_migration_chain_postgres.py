@@ -9,14 +9,15 @@ from pathlib import Path
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
-from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.orm import Session
+from sqlalchemy import MetaData, Table, create_engine, inspect, text
+from sqlalchemy.orm import Session, registry
 from test_billing_receipts import ISSUER, payment
 from test_payment_concurrency_postgres import local_postgres as local_postgres
 
 import billing_documents
 import billing_receipts
-from models import User
+import rewards_vouchers_transactions
+import voucher_funding
 from voucher_funding import create, fund_manual
 
 
@@ -106,8 +107,25 @@ def test_real_upgrade_restore_receipts_and_preserved_history(local_postgres, tmp
                 engines.append(create_engine(base.set(database=name)))
         source, restored = engines
         migrate(names[0], "0036_review_photos", "baseline_0036")
+        # Use the historical users table throughout this migration rehearsal.
+        legacy_users = Table("users", MetaData(), autoload_with=source)
+        assert "deletion_frozen_at" not in legacy_users.c
+        mapper_registry = registry()
+
+        class LegacyUser:
+            pass
+
+        mapper_registry.map_imperatively(LegacyUser, legacy_users)
+        for module in (
+            billing_documents,
+            billing_receipts,
+            rewards_vouchers_transactions,
+            voucher_funding,
+        ):
+            monkeypatch.setattr(module, "User", LegacyUser)
+
         with Session(source) as db:
-            owner = User(
+            owner = LegacyUser(
                 username="synthetic-billing-chain",
                 email="chain@example.test",
                 hashed_password="unused",
