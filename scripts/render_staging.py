@@ -13,6 +13,7 @@ BIND_HOST = "0.0.0.0"  # nosec B104
 sys.path.insert(0, str(REPO))
 
 from scripts.local_staging import (  # noqa: E402
+    ACCOUNT_DELETION_REVISION,
     B2C_GST_REVISION,
     BILLING_DOCUMENTS_REVISION,
     CUSTOMER_PROFILE_REVISION,
@@ -256,6 +257,11 @@ def verify_database(
             raise ValueError("Staging catalogue is empty; refusing automatic demo seeding")
 
 
+def verify_launch_schema(url):
+    if preflight(url, expected_revision=ACCOUNT_DELETION_REVISION) != "ready":
+        raise ValueError("Integrated launch schema is not ready")
+
+
 def main():
     phase = "configuration validation"
     try:
@@ -263,6 +269,7 @@ def main():
             raise ValueError("Do not deploy a repository .env file")
         env = render_environment(os.environ)
         phase = "read-only staging schema/catalogue check"
+        verify_launch_schema(env["DATABASE_URL"])
         if (
             env["CUSTOMER_PROFILE_ENABLED"] == "1"
             or env["PURCHASE_IDENTITY_ENABLED"] == "1"

@@ -1,6 +1,8 @@
 """Offline worker entry guards; no real database, provider, or activation."""
 
 import os
+import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -46,11 +48,11 @@ def test_exact_target_and_driver_normalization():
     )
 
 
-def test_schema_guard_uses_exact_0043_read_only_preflight(monkeypatch):
+def test_schema_guard_uses_exact_0046_read_only_preflight(monkeypatch):
     check = Mock(return_value="ready")
     monkeypatch.setattr("scripts.local_staging.preflight", check)
     entry.check_staging(URL)
-    check.assert_called_once_with(URL, expected_revision="0043_webhook_inbox")
+    check.assert_called_once_with(URL, expected_revision="0046_deletion_receipt")
     check.return_value = "empty"
     with pytest.raises(ValueError):
         entry.check_staging(URL)
@@ -89,9 +91,53 @@ def test_run_rejects_production_before_database_or_provider_setup(monkeypatch):
     provider = Mock(side_effect=AssertionError("Provider configuration"))
     monkeypatch.setattr(entry, "check_staging", schema)
     monkeypatch.setattr(entry, "check_processing_configuration", provider)
-    assert entry.main(["--run", "--once"]) == 1
+    assert entry.main(["--run", "--once", "--inbox-id", "a" * 32]) == 1
     schema.assert_not_called()
     provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--run"], ["--run", "--once"], ["--run", "--inbox-id", "a" * 32]]
+)
+def test_processing_requires_exactly_one_explicit_receipt(monkeypatch, arguments):
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_INBOX_ENABLED", "1")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_WORKER_ENABLED", "1")
+    guard = Mock(side_effect=AssertionError("Configuration must not load"))
+    monkeypatch.setattr(entry, "staging_target", guard)
+    assert entry.main(arguments) == 2
+    guard.assert_not_called()
+
+
+@pytest.mark.parametrize("value", ["pay_synthetic", "evt_synthetic", "", "../unsafe", "A" * 32])
+def test_receipt_argument_rejects_provider_ids_and_unsafe_values(value):
+    import argparse
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        entry.receipt_id(value)
+
+
+def test_one_shot_entry_forwards_only_the_approved_receipt(monkeypatch):
+    for name, value in environment().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_INBOX_ENABLED", "1")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_WORKER_ENABLED", "1")
+    monkeypatch.setattr(entry, "check_staging", Mock())
+    monkeypatch.setattr(entry, "check_processing_configuration", Mock())
+    settings, factory, handler = object(), Mock(), Mock()
+    beat, cycle = Mock(), Mock(return_value="idle")
+    monkeypatch.setattr("webhook_inbox.settings_from_env", Mock(return_value=settings))
+    monkeypatch.setattr("webhook_inbox_worker.heartbeat", beat)
+    monkeypatch.setattr("webhook_inbox_worker.run_one", cycle)
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(DATABASE_URL=URL))
+    monkeypatch.setitem(sys.modules, "database", SimpleNamespace(SessionLocal=factory))
+    monkeypatch.setitem(sys.modules, "main", SimpleNamespace(apply_razorpay_webhook=handler))
+    identity = "b" * 32
+
+    assert entry.main(["--run", "--once", "--inbox-id", identity]) == 0
+
+    cycle.assert_called_once_with(factory, settings, handler, event_id=identity)
+    beat.assert_called_once()
+    assert beat.call_args.args[:2] == (factory, settings)
 
 
 def test_processing_rejects_live_keys_missing_financial_config_and_push():

@@ -35,6 +35,7 @@ PURCHASE_IDENTITY_REVISION = "0040_purchase_identity"
 CUSTOMER_PROFILE_REVISION = "0041_customer_profiles"
 B2C_GST_REVISION = "0042_b2c_gst"
 WEBHOOK_INBOX_REVISION = "0043_webhook_inbox"
+ACCOUNT_DELETION_REVISION = "0046_deletion_receipt"
 WEBHOOK_INBOX_TABLES = {"razorpay_inbox_events", "razorpay_inbox_jobs", "razorpay_inbox_workers"}
 B2C_GST_TABLES = {"billing_tax_approvals", "billing_invoice_adjustments", "billing_supply_events"}
 BILLING_RECEIPT_TABLES = {"billing_receipts", "billing_receipt_audit"}
@@ -141,6 +142,7 @@ def clean_environment(url):
 
 def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
     if expected_revision not in (
+        ACCOUNT_DELETION_REVISION,
         WEBHOOK_INBOX_REVISION,
         B2C_GST_REVISION,
         REVISION,
@@ -196,6 +198,7 @@ def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
             CUSTOMER_PROFILE_REVISION,
             B2C_GST_REVISION,
             WEBHOOK_INBOX_REVISION,
+            ACCOUNT_DELETION_REVISION,
         ]
         if versions != [(expected_revision,)]:
             if (
@@ -208,6 +211,30 @@ def preflight(url, *, expected_revision=REVISION, allow_descendants=False):
                     "Unexpected schema revision; no automatic stamp or migration allowed"
                 )
             expected_revision = versions[0][0]
+        if expected_revision == ACCOUNT_DELETION_REVISION:
+            if "account_erasure_receipts" not in tables:
+                raise ValueError("Required account erasure receipt schema is missing")
+            columns = set(
+                conn.execute(
+                    "SELECT table_name, column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name IN "
+                    "('users', 'complaint_tickets', 'account_erasure_receipts')"
+                ).fetchall()
+            )
+            required = {
+                ("users", "deletion_frozen_at"),
+                ("complaint_tickets", "deletion_requested_at"),
+                ("complaint_tickets", "deletion_auth_at"),
+                ("complaint_tickets", "deletion_confirmed_at"),
+                ("account_erasure_receipts", "id"),
+                ("account_erasure_receipts", "actor_id"),
+                ("account_erasure_receipts", "deleted_counts"),
+                ("account_erasure_receipts", "created_at"),
+                ("account_erasure_receipts", "external_cleanup_pending"),
+            }
+            if not required.issubset(columns):
+                raise ValueError("Required account deletion schema columns are missing")
+            expected_revision = WEBHOOK_INBOX_REVISION
         if expected_revision == WEBHOOK_INBOX_REVISION:
             if not WEBHOOK_INBOX_TABLES.issubset(tables):
                 raise ValueError("Required durable webhook inbox schema is missing")

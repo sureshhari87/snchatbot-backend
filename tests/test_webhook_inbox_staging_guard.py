@@ -27,6 +27,7 @@ def connection(revision=local.WEBHOOK_INBOX_REVISION, missing=None, identity=Non
             "purchase_identity_uses",
             "customer_profiles",
             "customer_contact_challenges",
+            "account_erasure_receipts",
         }
     )
     tables.discard(missing)
@@ -42,6 +43,19 @@ def connection(revision=local.WEBHOOK_INBOX_REVISION, missing=None, identity=Non
             result.__iter__.return_value = iter((name,) for name in tables)
         elif "FROM alembic_version" in statement:
             result.fetchall.return_value = [(revision,)]
+        elif "SELECT table_name, column_name" in statement:
+            columns = {
+                ("users", "deletion_frozen_at"),
+                ("complaint_tickets", "deletion_requested_at"),
+                ("complaint_tickets", "deletion_auth_at"),
+                ("complaint_tickets", "deletion_confirmed_at"),
+                ("account_erasure_receipts", "id"),
+                ("account_erasure_receipts", "actor_id"),
+                ("account_erasure_receipts", "deleted_counts"),
+                ("account_erasure_receipts", "created_at"),
+                ("account_erasure_receipts", "external_cleanup_pending"),
+            }
+            result.fetchall.return_value = [row for row in columns if row[1] != missing]
         elif "information_schema.columns" in statement:
             result.fetchall.return_value = (
                 [] if missing == "verified_order_id" else [("verified_order_id",)]
@@ -133,4 +147,54 @@ def test_render_launcher_accepts_0043_after_restart_without_writes():
         for statement in statements
     )
     assert statements[-1] == "SELECT count(*) FROM products"
+    conn.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        None,
+        "account_erasure_receipts",
+        "deletion_frozen_at",
+        "deletion_requested_at",
+        "deletion_auth_at",
+        "deletion_confirmed_at",
+        "external_cleanup_pending",
+        "razorpay_inbox_jobs",
+        "verified_order_id",
+    ],
+)
+def test_0046_launch_schema_retains_read_only_guards(missing):
+    conn = connection(revision=local.ACCOUNT_DELETION_REVISION, missing=missing)
+    with patch("psycopg.connect") as connect:
+        connect.return_value.__enter__.return_value = conn
+        if missing:
+            with pytest.raises(ValueError, match="missing"):
+                render.verify_launch_schema(URL)
+        else:
+            render.verify_launch_schema(URL)
+    assert conn.execute.call_args_list[0].args == ("SET TRANSACTION READ ONLY",)
+    assert all(call.args[0].startswith("SELECT ") for call in conn.execute.call_args_list[1:])
+    conn.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        local.WEBHOOK_INBOX_REVISION,
+        "0044_deletion_confirmation",
+        "0045_deletion_freeze",
+        "0047_unreviewed",
+    ],
+)
+def test_integrated_render_rejects_wrong_schema_before_server_start(revision):
+    conn = connection(revision=revision)
+    with (
+        patch.object(render, "render_environment", return_value={"DATABASE_URL": URL}),
+        patch("psycopg.connect") as connect,
+        patch("os.execv") as execute,
+    ):
+        connect.return_value.__enter__.return_value = conn
+        assert render.main() == 1
+    execute.assert_not_called()
     conn.commit.assert_not_called()

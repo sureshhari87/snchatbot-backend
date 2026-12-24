@@ -145,7 +145,7 @@ def unpack(encoded):
                 content = archive.read(entry)
                 with warnings.catch_warnings():
                     warnings.simplefilter("error", Image.DecompressionBombWarning)
-                    with Image.open(io.BytesIO(content)) as image:
+                    with Image.open(io.BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
                         if (
                             image.format not in {"JPEG", "PNG", "WEBP"}
                             or image.width * image.height > 12_000_000
@@ -163,7 +163,7 @@ def unpack(encoded):
                                 "Combined photo pixels exceed 100 megapixels; split the batch"
                             )
                         image.verify()
-                    with Image.open(io.BytesIO(content)) as image:
+                    with Image.open(io.BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
                         thumbnail = ImageOps.exif_transpose(image)
                         thumbnail.thumbnail((160, 160))
                         output = io.BytesIO()

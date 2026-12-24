@@ -265,6 +265,56 @@ def test_retry_backoff_is_capped():
     assert retry_delay(SETTINGS, 30, lambda: 1) == 900
 
 
+def test_selected_receipt_never_claims_other_due_jobs(factory):
+    other = save(factory, payload(payment="pay_other"), "evt_other", now=NOW - timedelta(days=1))[0]
+    selected = save(factory)[0]
+    seen = []
+
+    def handler(db, value):
+        seen.append(value["id"])
+        return {"status": "idempotent"}
+
+    assert run_one(factory, SETTINGS, handler, NOW, allow_sqlite=True, event_id=selected) == "done"
+    assert run_one(factory, SETTINGS, handler, NOW, allow_sqlite=True, event_id=selected) == "idle"
+    assert seen == ["evt_synthetic"]
+    with factory() as db:
+        assert db.get(Job, selected).state == "done"
+        assert db.get(Job, other).state == "pending"
+        assert db.get(Job, other).attempts == 0
+
+
+def test_missing_or_wrong_scope_receipt_does_not_fall_back(factory):
+    other = save(factory)[0]
+
+    def forbidden(*_):
+        pytest.fail("Unapproved handler executed")
+
+    assert (
+        run_one(factory, SETTINGS, forbidden, NOW, allow_sqlite=True, event_id="0" * 32) == "idle"
+    )
+    assert (
+        run_one(
+            factory,
+            replace(SETTINGS, scope="other:test"),
+            forbidden,
+            NOW,
+            allow_sqlite=True,
+            event_id=other,
+        )
+        == "idle"
+    )
+    with factory() as db:
+        assert db.get(Job, other).attempts == 0
+
+
+def test_invalid_receipt_id_stops_before_database_access():
+    def forbidden():
+        pytest.fail("Invalid receipt opened a database session")
+
+    with pytest.raises(ValueError):
+        claim_one(forbidden, SETTINGS, NOW, allow_sqlite=True, event_id="pay_synthetic")
+
+
 @pytest.mark.parametrize("outcome", ["unmatched", "finalization_failed", "failed", "unknown", None])
 def test_nonterminal_results_are_not_acknowledged_as_completed(factory, outcome):
     identity = save(factory)[0]
