@@ -11,11 +11,18 @@ editing anything. Preserve uncommitted user changes. Do not assume that the clon
 on the backend computer is the latest Flutter release. Record the app branch and
 commit actually tested; do not switch branches or pull over local edits blindly.
 
-Backend reference: `codex/webhook-inbox-20261217`, commit
-`037b158fb39c3b4310a4c52d61a9e6dff38e6456`. All eight CI validation jobs passed and
-Production Deploy was skipped. That commit records acceptance evidence; it was
-not deployed to Render or Hugging Face. Do not infer the running backend revision
-from the GitHub branch head.
+Reviewed backend source: `codex/webhook-inbox-20261217`, commit
+`dcf6acc0c20aea0d90f68d420038bf5ad3acaf82`, checked on 2026-12-28. Its last
+inspected GitHub CI run failed at the dependency audit on Pillow; isolated
+container staging and production deployment were skipped. Do not carry forward
+the earlier `037b158` green CI result as the status of this reviewed commit.
+
+A local CI change adds existing inbox PostgreSQL tests to an existing isolated
+job. That change and the latest runbook/handoff updates are uncommitted/unpushed
+preparation, not part of the reviewed SHA or evidence of a running deployment.
+The currently deployed Render commit has not been freshly verified by this task.
+Do not infer it from a GitHub branch head or use a stale approval/commit pin.
+Record the exact app and backend artifacts used for any later acceptance run.
 
 Staging API: `https://snchatbot-staging.onrender.com`.
 
@@ -23,11 +30,17 @@ Known backend evidence includes TEST payment failure/success, staging schema
 `0043_webhook_inbox`, bounded heartbeat stop/restart/cleanup, and one read-only
 monitor event visible in Sentry with user-confirmed email delivery. These do not
 prove on-device Flutter behavior, continuous monitoring or genuine inbox replay.
+The latest focused local backend run had 295 passes, one skip and 29 subtests;
+a separate local PostgreSQL follow-up had 39 passes with no skips and exercised
+that skipped monitor case. These are scoped runs, not a fresh full-suite,
+coverage, provider-delivery or Flutter acceptance result. The security blocker
+prevents promotion; it does not prevent this target audit and mocked app testing.
 
-## Backend Computer Checkpoint
+## Historical Backend Computer Checkpoint
 
 These are read-only observations of the backend computer's local clone, not a
-review of the latest app on the Flutter computer. No Flutter files were edited,
+review of the latest app on the Flutter computer. They were captured earlier and
+were not refreshed during this handoff update. No Flutter files were edited,
 no pull/reset was run, and no app/provider connection was started.
 
 | Check | Observation | Consequence |
@@ -55,7 +68,8 @@ Flutter release. Return the other computer's actual app SHA and target audit fir
 - Verify the approved staging Firebase project and test identities. Do not change
   Firebase projects, Firestore rules, roles, App Check, email verification or TLS
   settings to make tests pass. Ask for approved configuration if it is missing.
-- Current staging reports Firestore commerce disabled. Do not copy the older
+- Previously supplied staging readiness reported Firestore commerce disabled;
+  this is not a fresh running-configuration check. Do not copy older
   Firestore-authoritative checkout instructions as the current contract. Inspect
   the app and approved staging API contract instead.
 - Do not put database URLs, service-account JSON, Sentry backend credentials,
@@ -123,6 +137,9 @@ record sanitized endpoint statuses/request IDs rather than credentials.
   webhook resend, voucher redemption or reward/savings posting is authorized.
 - Mock those paths for now. Genuine replay is awaiting Razorpay Support and a
   separately coordinated window; do not substitute locally signed events.
+- Do not substitute the custom-design webhook for the main checkout webhook.
+  The custom-design handler can acknowledge an unrelated payment with HTTP 200
+  and status `ignored`; that does not pass regular checkout/inbox acceptance.
 - OnHand OTP SMS, transactional emails, live LLM/image generation and any other
   potentially billed or externally delivered action require separate approval,
   a controlled test recipient and an agreed limit. Use mocks first.
@@ -144,3 +161,24 @@ Finish with focused changes and test results, not a production-readiness claim.
 Commit, push, release builds and deployment require separate instructions. Actual
 payment acceptance, installed worker/monitor operation, fresh backup/restore and
 production cutover remain separately gated.
+
+Use this sanitized return template; do not fill untested cases with PASS:
+
+```text
+App branch and full SHA:
+Device/platform:
+Approved staging API and backend artifact:
+All-client/Firebase target audit: PASS / FAIL / NOT RUN
+Production fallback excluded: YES / NO / UNKNOWN (stop on NO or UNKNOWN)
+flutter analyze:
+Mocked flutter test:
+Cold start/session restore: PASS / FAIL / NOT RUN
+Actual token expiry/renewal: PASS / FAIL / NOT RUN
+Logout and account isolation: PASS / FAIL / NOT RUN
+Customer/admin separation: PASS / FAIL / NOT RUN
+Catalogue, prices and approved non-payment flows: PASS / FAIL / NOT RUN
+Timeout/offline/error behavior: PASS / FAIL / NOT RUN
+Real provider/payment actions: NOT RUN under this handoff
+Changed files and reproduction notes:
+Remaining blockers:
+```
