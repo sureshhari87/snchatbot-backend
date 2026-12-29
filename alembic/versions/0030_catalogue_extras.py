@@ -91,7 +91,8 @@ def downgrade():
         "catalogue_campaign_recipients",
         "catalogue_content_audit",
     )
-    if any(bind.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() for table in tables):
+    # Table identifiers come only from the fixed migration table list.
+    if any(bind.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() for table in tables):  # nosec B608
         raise RuntimeError("Catalogue extras contain data; archive and reconcile before downgrade")
     if bind.dialect.name == "postgresql":
         op.execute("DROP FUNCTION sona_catalogue_audit_immutable() CASCADE")

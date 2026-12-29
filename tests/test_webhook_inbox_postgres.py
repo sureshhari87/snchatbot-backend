@@ -64,6 +64,7 @@ def inbox_postgres(tmp_path_factory):
             "scram-sha-256",
             "--pwfile",
             password_file,
+            "--no-sync",
             "--no-locale",
             "-E",
             "UTF8",

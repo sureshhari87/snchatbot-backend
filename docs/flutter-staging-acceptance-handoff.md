@@ -11,18 +11,26 @@ editing anything. Preserve uncommitted user changes. Do not assume that the clon
 on the backend computer is the latest Flutter release. Record the app branch and
 commit actually tested; do not switch branches or pull over local edits blindly.
 
-Reviewed backend source: `codex/webhook-inbox-20261217`, commit
-`dcf6acc0c20aea0d90f68d420038bf5ad3acaf82`, checked on 2026-12-28. Its last
-inspected GitHub CI run failed at the dependency audit on Pillow; isolated
-container staging and production deployment were skipped. Do not carry forward
-the earlier `037b158` green CI result as the status of this reviewed commit.
+Reviewed worker source is `e50083b0fad065e9061d3fdce7e3a7f1a920171a` on
+`codex/webhook-inbox-20261217`. Six validation jobs passed; its dependency audit
+failed on Pillow, and isolated container staging plus production deployment were
+skipped. Do not reuse an earlier green result for a newer candidate.
 
-A local CI change adds existing inbox PostgreSQL tests to an existing isolated
-job. That change and the latest runbook/handoff updates are uncommitted/unpushed
-preparation, not part of the reviewed SHA or evidence of a running deployment.
-The currently deployed Render commit has not been freshly verified by this task.
-Do not infer it from a GitHub branch head or use a stale approval/commit pin.
-Record the exact app and backend artifacts used for any later acceptance run.
+A separate local integration candidate now combines that worker line with the
+user-reported Render feature source `23d196be8cd612910653f85797ce7aabc6ffa6cc`,
+preserving the catalogue draft APIs required by the current admin app. It remains
+uncommitted and unpushed, with no new release SHA or exact-candidate CI result.
+See [Release Alignment](release-alignment.md). The running Render artifact was
+not freshly verified by these offline tests. Record the exact app/diff and backend
+artifacts before later connected acceptance; do not use a stale approval pin.
+
+The inspected GitHub app branch is `codex/release-gates-review-20261205`, commit
+`755634a649b1126131abdace31b82989dd78e44a`. Existing committed-snapshot CI passed
+startup/session, billing, release-configuration and public-page workflows.
+Catalogue checks stopped at one studio-test interpolation lint; later steps were
+skipped. The Flutter computer's uncommitted changes are not validated by those
+results. Its offline dependency setup passed, analysis/tests were interrupted,
+and all 13 device cases remain NOT RUN. Main checkout already uses FastAPI.
 
 Staging API: `https://snchatbot-staging.onrender.com`.
 
@@ -65,9 +73,12 @@ Flutter release. Return the other computer's actual app SHA and target audit fir
 - Stop before running the app if any workflow can contact production. Report the
   exact code/config locations without printing credential values. Do not silently
   fall back to production when staging is unavailable.
-- Verify the approved staging Firebase project and test identities. Do not change
-  Firebase projects, Firestore rules, roles, App Check, email verification or TLS
-  settings to make tests pass. Ask for approved configuration if it is missing.
+- A second Firebase project is not required for offline analysis/mocked tests.
+  Preserve the existing `sona-jewellery-app` setup. Later shared Firebase Auth
+  use by designated test accounts requires explicit bounded approval as an
+  exception to no-production-connections; it is not fully isolated staging.
+  Verify all other active targets first. Do not change projects, rules, roles,
+  App Check, email verification or TLS settings to make tests pass.
 - Previously supplied staging readiness reported Firestore commerce disabled;
   this is not a fresh running-configuration check. Do not copy older
   Firestore-authoritative checkout instructions as the current contract. Inspect
@@ -83,10 +94,14 @@ LLM, payment or customer-data services. Then use the existing toolchain:
 ```powershell
 git status --short --branch
 git log -1 --format="%H%n%s"
-flutter pub get
-flutter analyze
-flutter test
+flutter analyze --no-pub
+flutter test --no-pub --concurrency=1
 ```
+
+Offline locked dependency setup has already passed on the Flutter computer. Do
+not rerun resolution or change its lockfile blindly. If a reviewed dependency
+repair is necessary, use the existing offline/lock-enforced procedure and report
+missing cached packages rather than silently falling back to network resolution.
 
 Identify test gaps before changing runtime code. Add focused regression tests for
 any reproduced bug, using existing project patterns. Keep edits limited to app

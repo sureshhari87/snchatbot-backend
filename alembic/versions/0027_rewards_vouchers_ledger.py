@@ -175,7 +175,8 @@ def upgrade():
 
 def downgrade():
     conn = op.get_bind()
-    if any(conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() for table in TABLES):
+    # Table identifiers come only from the fixed migration table list.
+    if any(conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() for table in TABLES):  # nosec B608
         raise RuntimeError("Reward/voucher records exist; preservation plan required")
     for table in HISTORY:
         if conn.dialect.name == "postgresql":

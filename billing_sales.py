@@ -110,7 +110,7 @@ class SaleLine(Facts):
             allowed = {
                 "Gold": {"22K", "18K"},
                 "Diamond": {"22K", "18K"},
-                "Silver": {"800", "925"},
+                "Silver": {"800", "925", "999"},
                 "Platinum": {"Pt950"},
             }
             if (

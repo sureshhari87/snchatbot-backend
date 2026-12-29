@@ -159,3 +159,17 @@ explicit local-binary option is provided.
 - Real staging ACK timing remains unverified for this new path. The previously
   observed late acknowledgments remain a release blocker until a separately
   approved staging deployment and provider-timed verification are completed.
+
+## Reviewed release integration: 19 December 2026
+
+This candidate applies only the inbox delta from 31c7929 to 078a728 onto reviewed
+release d76f0d1. Refund/dispute classification, browser-origin and private catalogue
+protections, Silver 999, and timing middleware are retained. The earlier local test
+counts above describe the upstream branch; combined candidate results are recorded
+separately in the integration handover. Inbox and worker remain off by default.
+No deployment, remote migration, worker activation or provider call is included.
+
+After migration to 0043, the old d76f0d1 launcher is not a compatible rollback
+target. Keep a 0043-compatible source and use a separately reviewed disable/drain
+plan; do not reuse the earlier 0042 source-only rollback procedure. No remote
+migration or activation is authorized by these local results.

@@ -2,6 +2,11 @@
 
 Use this checklist before every staging or production release.
 
+Current local integration preparation is described in
+[Release Alignment](release-alignment.md). It combines the reviewed worker line
+with the reported Render feature line without a commit or deployment. Historical
+checkpoint counts below are not validation of this combined candidate.
+
 This is a procedure guide, not authorization to execute a release. Production
 connections, migrations, provider actions, hosting purchases and service
 installation/activation need separate explicit approval. Read the current

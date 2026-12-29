@@ -49,7 +49,8 @@ def upgrade():
 
 def downgrade():
     for table in ("billing_receipt_audit", "billing_receipts"):
-        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if op.get_bind().execute(sa.text("SELECT count(*) FROM " + table)).scalar_one():  # nosec B608
             raise RuntimeError("Billing documents exist; reviewed preservation plan required")
     remove_immutable_tables()
     op.drop_table("billing_receipt_audit")

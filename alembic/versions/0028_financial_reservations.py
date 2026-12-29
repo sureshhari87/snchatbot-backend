@@ -169,7 +169,8 @@ def upgrade():
 def downgrade():
     conn = op.get_bind()
     for table in ("financial_reservations", "financial_reservation_events"):
-        if conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one():
+        # Table identifiers come only from the fixed migration table list.
+        if conn.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one():  # nosec B608
             raise RuntimeError("Financial reservation records exist; preservation plan required")
     if conn.dialect.name == "postgresql":
         op.execute("DROP TRIGGER IF EXISTS gift_vouchers_terms_guard ON gift_vouchers")

@@ -269,7 +269,7 @@ jobs:
         run: python -m pytest tests/test_billing_b2c_postgres.py tests/test_billing_documents_postgres.py tests/test_billing_migration_chain_postgres.py -q --no-cov
 
       - name: Verify durable webhook concurrency and read-only monitoring
-        run: python -m pytest tests/test_webhook_inbox_postgres.py tests/test_webhook_supervision.py tests/test_webhook_inbox_backup_postgres.py -q --no-cov
+        run: python -m pytest tests/test_webhook_inbox_postgres.py tests/test_webhook_supervision.py tests/test_webhook_inbox_backup_postgres.py tests/test_catalogue_drafts_postgres.py tests/test_production_webhook_loops.py -q --no-cov
 
   deploy-production:
     name: Production Deploy
