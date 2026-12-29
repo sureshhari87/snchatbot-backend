@@ -23,3 +23,26 @@ coverage.xml
 .verify_tools
 .mypy_cache
 .ruff_cache
+
+# Private local material must never enter a deployment build context.
+**/backups
+**/exports
+**/recovery
+**/.recovery
+**/.pytest-tmp
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/.aws
+**/.azure
+**/.config/gcloud
+**/*service-account*.json
+**/*service_account*.json
+**/*firebase-adminsdk*.json
+**/application_default_credentials.json
+**/credentials.json
