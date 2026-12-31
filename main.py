@@ -55,6 +55,7 @@ except Exception:  # pragma: no cover - optional production integration
     firebase_firestore = None
 
 import billing_api
+import checkout_availability
 import custom_design_api
 import custom_design_balance_api
 import custom_design_payment_api
@@ -9475,6 +9476,7 @@ def create_razorpay_checkout_order(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    checkout_availability.require_checkout_open()
     if not razorpay_checkout_is_configured():
         raise HTTPException(status_code=503, detail="Razorpay checkout API is not configured")
 

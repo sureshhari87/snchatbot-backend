@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
+import checkout_availability
 from config import get_bool
 from financial_provider import capture_id, captured, get, order_matches
 from models import OrderSnapshot, OrderSnapshotItem, utc_now
@@ -267,6 +268,7 @@ def response(row, provider):
 
 
 def checkout(db, payload, user, provider):
+    checkout_availability.require_checkout_open()
     enabled()
     sha = digest(request_terms(payload))
     locked_user(db, user.id)

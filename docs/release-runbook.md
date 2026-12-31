@@ -212,6 +212,9 @@ For the durable checkout inbox, also require:
   least-privilege roles and native supervision/stop/restart acceptance
 - continuous queue/heartbeat monitoring plus independent host-outage detection
 - named reconciliation operator, review schedule and escalation owner
+- reviewed [covered-hours checkout admission](checkout-covered-hours.md), where
+  selected by the owner; both flags default to zero and existing-payment
+  verification/webhooks must remain available outside new checkout hours
 - Flutter on-device acceptance, including actual token expiry and account isolation
 - an approved queue drain/rollback plan and explicit production cutover approval
 

@@ -17,6 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 
+import checkout_availability
 from database import Base
 from models import utc_now
 
@@ -149,6 +150,7 @@ def provider_get(provider, path):
 
 
 def checkout(db, design_id, user_id, provider):
+    checkout_availability.require_checkout_open()
     from custom_design_api import audit, locked
 
     row = locked(db, design_id, user_id)

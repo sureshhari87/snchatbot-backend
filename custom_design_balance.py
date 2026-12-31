@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import inspect
 
+import checkout_availability
 from custom_design_api import audit, latest_quote, locked, quote_document, timestamp
 from custom_design_balance_models import CustomDesignBalanceCheckout as Checkout
 from custom_design_balance_models import CustomDesignBalanceEntry as Entry
@@ -443,6 +444,7 @@ def failed_attempt(db, row, request, attempt, order, provider):
 
 
 def checkout(db, design_id, user_id, provider):
+    checkout_availability.require_checkout_open()
     if not ONLINE:
         raise HTTPException(503, "Online custom balance collection is not enabled")
     provider_ready(provider)

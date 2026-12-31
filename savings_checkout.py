@@ -8,6 +8,7 @@ fetches a candidate order and checks its receipt, amount and server notes.
 from urllib.parse import quote
 from uuid import uuid4
 
+import checkout_availability
 from models import utc_now
 from savings import SavingsConflict, audit, locked_scheme, verify_razorpay
 from savings_models import SavingsCheckoutAttempt, SavingsPayment, SavingsScheme
@@ -44,6 +45,7 @@ def order_matches(order, payment, attempt):
 
 
 def checkout(db, payment_id, user_id, call_provider, now):
+    checkout_availability.require_checkout_open()
     payment = owned_payment(db, payment_id, user_id)
     scheme = locked_scheme(db, payment.scheme_id, user_id)
     db.refresh(payment)

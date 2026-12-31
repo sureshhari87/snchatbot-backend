@@ -7,6 +7,7 @@ from uuid import uuid4
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
+import checkout_availability
 from config import get_str
 from financial_provider import capture_id, captured, get, order_matches
 from models import User, utc_now
@@ -345,6 +346,7 @@ def bind(db, row, funding, order, actor_id=None):
 
 
 def checkout(db, voucher_id, user_id, provider):
+    checkout_availability.require_checkout_open()
     row, funding = locked(db, voucher_id, user_id)
     require(funding.payment_mode == "razorpay", "This voucher uses manual funding")
     require(row.state == "pending" and not held(db, row), "Voucher is funded or held for review")
