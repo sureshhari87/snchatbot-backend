@@ -147,7 +147,8 @@ def backup_postgres(
         label,
         "success",
         {
-            "restore_command": f"pg_restore --clean --if-exists --dbname <target-db-url> {backup_file}"
+            "restore_command": "NOT_PROVIDED: target verification and explicit restore approval required",
+            "restore_target_policy": "new-empty-isolated-database",
         },
     )
     return backup_file, manifest_path

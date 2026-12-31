@@ -63,34 +63,22 @@ WEB_CONCURRENCY=2
 
 ## 1a. Admin Account And RBAC Gate
 
-Create a real admin user before public launch. Do not use customer accounts for admin work.
+First verify the existing authorized backend admin for the exact environment.
+Do not create another account, promote a customer, reset a password or enable
+bootstrap merely because a release is being prepared. Use separate existing
+customer and admin identities; Render/Sentry credentials are not backend login
+credentials. Staging permission evidence does not establish production access.
 
-One-time Hugging Face bootstrap:
+Keep `ADMIN_BOOTSTRAP_ENABLED=0` during normal operation. If no authorized admin
+exists, account provisioning requires a separately reviewed target and explicit
+approval; it is not a routine deployment step. Keep credentials in the approved
+private credential store, not command arguments, source or shared reports.
 
-```text
-ADMIN_BOOTSTRAP_ENABLED=1
-ADMIN_BOOTSTRAP_EMAIL=<admin-email>
-ADMIN_BOOTSTRAP_USERNAME=<admin-username>
-ADMIN_BOOTSTRAP_PASSWORD=replace-with-strong-temporary-password
-```
-
-After the Space restarts and the admin can log in:
-
-- set `ADMIN_BOOTSTRAP_ENABLED=0`
-- remove `ADMIN_BOOTSTRAP_PASSWORD`
-- keep the admin credentials in your password manager
-- use a separate customer test account for customer journeys
-
-For Postgres-backed production creation from a trusted machine:
-
-```bash
-python scripts/create_admin_user.py --email <admin-email> --username <admin-username>
-```
-
-Confirm admin protection:
-
-- a normal customer token receives `403` on `/admin/products`
-- the admin token can access `/admin/metrics`
+Under a bounded, approved identity check, confirm the customer is non-admin and
+receives `403` on `/admin/capabilities`, while the existing admin receives `200`
+with the required capabilities. Do not call management endpoints or alter roles
+to make the check pass. Expired sessions, wrong identities and failed sign-ins
+stop without automatic retries; preserve their evidence.
 
 ## 2. Reverse Proxy And HTTPS
 
@@ -149,23 +137,17 @@ separate approved operation, not part of starting or restarting those processes.
 
 ## 4. Backup Before Migration
 
-Create a backup before applying production migrations.
+Before an approved migration, privately verify the source identity and obtain a
+fresh restore-verified backup of that exact source/revision. See
+[database-backup-plan.md](database-backup-plan.md) for target, credential,
+encryption, isolated-restore and queue/financial validation requirements.
 
-See the full backup, export, retention, and restore-drill plan in [database-backup-plan.md](database-backup-plan.md).
-
-SQLite:
-
-```bash
-python scripts/backup_database.py --label pre-migration
-```
-
-PostgreSQL:
-
-```bash
-python scripts/backup_database.py --label pre-migration
-```
-
-Keep at least the latest successful pre-release backup, verify the file is non-empty, and run a restore drill before the first customer launch.
+Do not invoke the generic backup CLI using an inherited or unverified
+`DATABASE_URL`. It does not approve the target, encrypt its output or verify a
+restore. A non-empty dump and a success manifest prove export completion only,
+not recovery readiness. Use the separately reviewed private operator procedure;
+do not paste credentials into commands or copy an old manifest's restore hint.
+No backup, restore, database connection or migration is authorized by this guide.
 
 ## 5. Staging Smoke Tests
 
